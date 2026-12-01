@@ -30,6 +30,8 @@ The current `main` branch includes [PR #29](https://github.com/fabriziodee/3r1-G
 
 For an existing clean checkout, use `git pull --ff-only` to update the launcher and documentation. Merged additions: [D3DMetal 3 compatibility (#30)](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/30), [build manifests (#32)](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/32), [GPTK overlay (#33)](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/33), [optional Rosetta/CPU/UMA patches (#34)](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/34), [runtime checkpoints (#26)](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/26) and [optional hybrid storage (#24)](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/24). Post-merge corrections reconcile backend selection and isolate the experimental build. The new options do not establish a new gameplay benchmark. [Experimental profiles guide](docs/graphics-v5-experimental.md).
 
+[PR #36 — Waves 7–8](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/36) is merged as an opt-in experimental profile. The contributor reports 30.25 median FPS and 31.8 sustained FPS in a selected scene on 64 GB Apple Silicon; local M1 Max reproduction and post-merge CI remain unverified.
+
 ## Requirements and quick start
 
 - Apple Silicon Mac, Rosetta, Xcode Command Line Tools, Homebrew, Rustup and MinGW-w64.
