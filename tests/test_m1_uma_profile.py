@@ -21,7 +21,7 @@ class M1UmaProfileTests(unittest.TestCase):
         cmd = 'source "$1"; m1_uma_profile; m1_uma_report; printf "%s\\n" "$VICTORY_RENDER_SCALE" "$VICTORY_TEXTURE_ROOM_PERCENT" "${VICTORY_THIN_THREADS-unset}"'
         result = subprocess.run(["bash", "-c", cmd, "_", str(ROOT / "scripts/m1-uma-profile.sh")],
                                 env=env, text=True, capture_output=True, check=True)
-        for expected in ("VICTORY_WAIT_RESIDENT=1", "VICTORY_THIN=0",
+        for expected in ("VICTORY_M1_MAPPING_BATCH=1", "VICTORY_WAIT_RESIDENT=1", "VICTORY_THIN=0",
                          "VICTORY_TEXTURE_NO_WAIT=0", "VICTORY_LIST_FAST=0",
                          "VICTORY_SKIP_TABLED_MIRROR=0", "VICTORY_LIST_VIEWS_PERSIST=0",
                          "VICTORY_LATE_WAIT_LISTS=1024", "VICTORY_VIEW_THREADS=4"):
