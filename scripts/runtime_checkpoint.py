@@ -62,7 +62,7 @@ def capture(target, stage, sources):
             entries.append({"source": str(path), "file": name,
                             "sha256": before, "bytes": dest.stat().st_size})
         manifest = {"schema": 1, "operator_reported_stage": stage, "files": entries}
-        (temp / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+        (temp / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n")
         # Atomic publication on the same filesystem. Refuse a racing destination.
         if target.exists():
             raise ValueError("Checkpoint destination appeared during capture.")
@@ -74,7 +74,7 @@ def capture(target, stage, sources):
 
 def verify(target):
     target = local_checkpoint(target)
-    data = json.loads((target / "manifest.json").read_text())
+    data = json.loads((target / "manifest.json").read_text(encoding="utf-8"))
     if data.get("schema") != 1 or not data.get("files"):
         raise ValueError("Invalid checkpoint manifest.")
     ok = True
@@ -111,4 +111,6 @@ def main():
         return 2
 
 if __name__ == "__main__":
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     sys.exit(main())
