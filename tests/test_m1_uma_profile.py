@@ -24,7 +24,7 @@ class M1UmaProfileTests(unittest.TestCase):
         for expected in ("VICTORY_WAIT_RESIDENT=1", "VICTORY_THIN=0",
                          "VICTORY_TEXTURE_NO_WAIT=0", "VICTORY_LIST_FAST=0",
                          "VICTORY_SKIP_TABLED_MIRROR=0", "VICTORY_LIST_VIEWS_PERSIST=0",
-                         "VICTORY_LATE_WAIT_LISTS=256", "VICTORY_VIEW_THREADS=4"):
+                         "VICTORY_LATE_WAIT_LISTS=1024", "VICTORY_VIEW_THREADS=4"):
             self.assertIn(expected, result.stdout.splitlines())
         self.assertEqual(result.stdout.splitlines()[-3:], ["0.5", "55", "unset"])
 
