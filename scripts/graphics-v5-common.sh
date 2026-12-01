@@ -46,7 +46,7 @@ select_runtime_profile() {
     if [ "$1" -eq 1 ]; then
         STATE="${STATE}-macos-perf"
         BIN="$STATE/bin"
-        PATCHES="$PATCHES docs/graphics-v5-rosetta-wide-stores.patch docs/graphics-v5-macos-perf.patch"
+        PATCHES="$PATCHES docs/graphics-v5-rosetta-wide-stores.patch docs/graphics-v5-macos-perf.patch docs/graphics-v6-m1-mapping-batch.patch"
     fi
 }
 
