@@ -4,6 +4,8 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")" && pwd -P)
 source "$ROOT/scripts/graphics-v5-common.sh"
 BUDGET=70
+BUDGET_EXPLICIT=0
+M1_UMA=0
 CHECK=0
 MACOS_PERF=0
 FAST_SERVER=${GRAPHICS_V5_FAST_SERVER:-}
@@ -11,18 +13,24 @@ while [ "$#" -gt 0 ]; do
     case "$1" in
         --texture-budget)
             [ "$#" -ge 2 ] || fail 'Indica 70 o 55.'
-            BUDGET=$2; shift 2 ;;
+            BUDGET=$2; BUDGET_EXPLICIT=1; shift 2 ;;
         --fast-server)
             [ "$#" -ge 2 ] && [ -n "$2" ] || fail 'Indica il percorso al wineserver.'
             FAST_SERVER=$2; shift 2 ;;
         --macos-perf) MACOS_PERF=1; shift ;;
+        --m1-uma) M1_UMA=1; shift ;;
         --check) CHECK=1; shift ;;
         --help|-h)
-            printf 'Uso: ./Play.command [--texture-budget 70|55] [--fast-server /percorso/wineserver] [--macos-perf] [--check]\n'
+            printf 'Uso: ./Play.command [--texture-budget 70|55] [--fast-server /percorso/wineserver] [--macos-perf] [--m1-uma] [--check]\n'
             exit 0 ;;
         *) fail "Opzione sconosciuta: $1. Usa --help." ;;
     esac
 done
+if [ "$M1_UMA" -eq 1 ]; then
+    [ "$MACOS_PERF" -eq 1 ] || fail "--m1-uma richiede --macos-perf."
+    [ "$BUDGET_EXPLICIT" -eq 1 ] || BUDGET=55
+    source "$ROOT/scripts/m1-uma-profile.sh"
+fi
 select_runtime_profile "$MACOS_PERF"
 case "$BUDGET" in 70|55) ;; *) fail 'Il budget texture deve essere 70 o 55.' ;; esac
 [ -f "$STATE/settings" ] || fail 'Prima esegui Setup.command.'
@@ -62,6 +70,7 @@ BACKEND_LABEL=${D3DM_VER:-unknown}
 if [ -n "$GPTK_OVERLAY_CX_ROOT" ]; then BACKEND_LABEL="$BACKEND_LABEL (overlay)"; fi
 if [ "$D3DM_IS_3" -eq 1 ]; then BACKEND_LABEL="$BACKEND_LABEL (compat mode)"; fi
 printf 'Graphics V5 | bottle %s | D3DMetal %s | 1920x1080 | render 50%% | texture %s%%\n' "$BOTTLE" "$BACKEND_LABEL" "$BUDGET"
+if [ "$M1_UMA" -eq 1 ]; then printf "%s\n" "M1 UMA candidate: ON"; fi
 [ "$CHECK" -eq 0 ] || exit 0
 
 umask 077
@@ -96,6 +105,11 @@ if [ "$MACOS_PERF" -eq 1 ]; then
     export VICTORY_INDIRECT_BATCH=2 VICTORY_LIST_FAST=1 VICTORY_PIPELINE_EVERY_DRAW=0
     export VICTORY_THIN=1 VICTORY_THIN_MAC=1 VICTORY_THIN_THREADS=10
     export VICTORY_LATE_WAIT_LISTS=1024 VICTORY_HEAP_SYNC_EARLY=0 VICTORY_EARLY_TEXTURES_MS=2
+fi
+
+if [ "$M1_UMA" -eq 1 ]; then
+    m1_uma_profile
+    m1_uma_report | tee -a "$log"
 fi
 
 if [ -n "$FAST_SERVER" ]; then
