@@ -3,6 +3,7 @@
 # Explicit zeros matter: several #34 optimizations default to ON in the binary.
 m1_uma_profile() {
     export VICTORY_WAIT_RESIDENT=1 VICTORY_TEXTURE_NO_WAIT=0
+    export VICTORY_M1_MAPPING_BATCH=1
     export VICTORY_THIN=0 VICTORY_THIN_MAC=0 VICTORY_LIST_FAST=0
     export VICTORY_SKIP_TABLED_MIRROR=0 VICTORY_LIST_VIEWS_PERSIST=0
     # Local M1 trace showed 106.4 ms waits at the 256-list limit.
@@ -18,7 +19,7 @@ m1_uma_profile() {
 m1_uma_report() {
     printf '%s\n' 'Profile: m1-uma candidate (not a measured FPS improvement)'
     local key
-    for key in VICTORY_WAIT_RESIDENT VICTORY_TEXTURE_NO_WAIT VICTORY_THIN \
+    for key in VICTORY_M1_MAPPING_BATCH VICTORY_WAIT_RESIDENT VICTORY_TEXTURE_NO_WAIT VICTORY_THIN \
         VICTORY_THIN_MAC VICTORY_LIST_FAST VICTORY_SKIP_TABLED_MIRROR \
         VICTORY_LIST_VIEWS_PERSIST VICTORY_INDIRECT_BATCH VICTORY_LATE_WAIT_LISTS \
         VICTORY_PORT_CBV VICTORY_PORT_CBV_PLACE VICTORY_PACKED_DYNAMIC_SLOTS \
