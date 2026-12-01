@@ -1,7 +1,10 @@
 diff --git a/crates/victory-gpu/src/host.rs b/crates/victory-gpu/src/host.rs
 --- a/crates/victory-gpu/src/host.rs
 +++ b/crates/victory-gpu/src/host.rs
-@@ -223,96 +223,134 @@
+@@ -220,102 +220,140 @@
+ pub(crate) fn not_resident() -> D3D12_HEAP_FLAGS {
+     if wait_resident() { D3D12_HEAP_FLAG_CREATE_NOT_RESIDENT } else { D3D12_HEAP_FLAG_NONE }
+ }
 -
 -/// A queue of its own that new memory is waited for with ([`mapped`]).
 -struct Aside {
@@ -128,9 +131,9 @@ diff --git a/crates/victory-gpu/src/host.rs b/crates/victory-gpu/src/host.rs
 +    // Opt-in: use the original global mapping barrier to cover requests
 +    // that arrived before it was submitted. Do not skip MakeResident.
 +    static BATCH: OnceLock<bool> = OnceLock::new();
-+    static REQUESTS: AtomicU64 = AtomicU64::new(0);
-+    static SENT: AtomicU64 = AtomicU64::new(0);
-+    static JOINED: AtomicU64 = AtomicU64::new(0);
++    static REQUESTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
++    static SENT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
++    static JOINED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 +    let batch = *BATCH.get_or_init(|| {
 +        crate::mac::is_darwin() &&
 +            std::env::var_os("VICTORY_M1_MAPPING_BATCH").is_some_and(|v| v == "1")
@@ -232,3 +235,6 @@ diff --git a/crates/victory-gpu/src/host.rs b/crates/victory-gpu/src/host.rs
 +
 +/// Times, microseconds and the longest of [`mapped`].
 +static MAPPED: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
+ 
+ /// New memory (made with [`not_resident`]) is resident when this returns.
+ pub(crate) fn resident(device: &ID3D12Device, object: &impl Interface) -> windows::core::Result<()> {
