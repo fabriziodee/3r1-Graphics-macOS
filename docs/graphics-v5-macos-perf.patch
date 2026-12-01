@@ -1829,7 +1829,7 @@ index 6bf425f..5556e68 100644
 +
  impl ListViews {
 -    const SLOTS: u32 = 8192;
-+    const SLOTS: u32 = 65536;
++    const SLOTS: u32 = 8192;
  
      fn new() -> Option<ListViews> {
          let host = host()?;
