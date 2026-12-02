@@ -7,9 +7,10 @@ source "$ROOT/scripts/graphics-v5-common.sh"
 usage() {
     cat <<'USAGE'
 Uso: ./Setup.command --game-dir "/percorso/gioco" --dxc-dir "/percorso/DXC/bin/x64" [--bottle GraphicsV5] [--fast-server /percorso/wineserver]
-     ./Setup.command [--source-repo "/checkout/VIctory"] [--offline] [--macos-perf]
+     ./Setup.command [--source-repo "/checkout/VIctory"] [--offline] [--macos-perf [--retirement-baseline]]
 Senza i percorsi, il setup li chiede nel Terminale. --offline richiede sorgente locale e dipendenze Cargo già in cache.
---macos-perf applica anche le patch opzionali Rosetta wide-stores e ottimizzazioni CPU/UMA Apple Silicon.
+--macos-perf applica anche le patch opzionali Rosetta wide-stores e profilo Wave 12 per Apple Silicon.
+--retirement-baseline mantiene la coda FIFO originale per il confronto e richiede un GRAPHICS_V5_HOME separato.
 USAGE
 }
 
@@ -20,6 +21,7 @@ FAST_SERVER=${GRAPHICS_V5_FAST_SERVER:-}
 SOURCE_REPO=$UPSTREAM
 OFFLINE=()
 MACOS_PERF=0
+RETIREMENT_BASELINE=0
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --game-dir|--dxc-dir|--bottle|--source-repo|--fast-server)
@@ -34,11 +36,16 @@ while [ "$#" -gt 0 ]; do
             shift 2 ;;
         --offline) OFFLINE=(--offline); shift ;;
         --macos-perf) MACOS_PERF=1; shift ;;
+        --retirement-baseline) RETIREMENT_BASELINE=1; shift ;;
         --help|-h) usage; exit 0 ;;
         *) fail "Opzione sconosciuta: $1. Usa --help." ;;
     esac
 done
-select_runtime_profile "$MACOS_PERF"
+if [ "$RETIREMENT_BASELINE" -eq 1 ]; then
+    [ "$MACOS_PERF" -eq 1 ] || fail '--retirement-baseline richiede --macos-perf.'
+    [ -n "${GRAPHICS_V5_HOME:-}" ] || fail 'Indica un GRAPHICS_V5_HOME separato per la baseline FIFO.'
+fi
+select_runtime_profile "$MACOS_PERF" "$RETIREMENT_BASELINE"
 if [ -z "$GAME_DIR" ]; then
     [ -t 0 ] || fail 'Indica --game-dir.'
     read -r -p 'Percorso assoluto della cartella del gioco: ' GAME_DIR
@@ -50,6 +57,16 @@ umask 077
 mkdir -p "$STATE"
 if [ -e "$BIN" ]; then
     read_runtime
+    if [ "$RETIREMENT_BASELINE" -eq 1 ]; then
+        if ! runtime_has_patch docs/graphics-johnny-memory-telemetry.patch ||
+            runtime_has_patch docs/graphics-wave12-retirement.patch; then
+            fail 'Il runtime esistente non è la baseline FIFO. Scegli un altro GRAPHICS_V5_HOME.'
+        fi
+    elif [ "$MACOS_PERF" -eq 1 ] &&
+        runtime_has_patch docs/graphics-johnny-memory-telemetry.patch &&
+        ! runtime_has_patch docs/graphics-wave12-retirement.patch; then
+        fail 'Il runtime esistente è la baseline FIFO. Scegli un altro GRAPHICS_V5_HOME per la patch di rilascio.'
+    fi
 else
     if [ -z "$DXC_DIR" ]; then
         [ -t 0 ] || fail 'Indica --dxc-dir.'
@@ -91,15 +108,16 @@ else
             --target-dir "$build/target" --target x86_64-pc-windows-gnu -p victory
     ) 2>&1 | tee "$build/build.log"
 
-    mkdir "$build/bin"
-    cp "$build/target/x86_64-pc-windows-gnu/release/victory.exe" "$DXC_DIR/dxcompiler.dll" "$DXC_DIR/dxil.dll" "$build/bin/"
-    (cd "$build/bin" && /usr/bin/shasum -a 256 victory.exe dxcompiler.dll dxil.dll > runtime.sha256)
+    staged_bin="$build/${BIN##*/}"
+    mkdir "$staged_bin"
+    cp "$build/target/x86_64-pc-windows-gnu/release/victory.exe" "$DXC_DIR/dxcompiler.dll" "$DXC_DIR/dxil.dll" "$staged_bin/"
+    (cd "$staged_bin" && /usr/bin/shasum -a 256 victory.exe dxcompiler.dll dxil.dll > runtime.sha256)
     # Metadata beside the runtime, not part of runtime.sha256: the integrity check is unchanged.
-    write_build_manifest "$build/bin/build-manifest.txt" "$ROOT" "$build/bin/victory.exe" \
+    write_build_manifest "$staged_bin/build-manifest.txt" "$ROOT" "$staged_bin/victory.exe" \
         "$(rustflags_record "${RUSTFLAGS:-}")"
     [ ! -e "$BIN" ] || fail "Una seconda installazione ha già creato $BIN."
-    /bin/mv -n "$build/bin" "$STATE"
-    [ ! -e "$build/bin" ] || fail "Installazione concorrente rilevata."
+    /bin/mv -n "$staged_bin" "$STATE"
+    [ ! -e "$staged_bin" ] || fail "Installazione concorrente rilevata."
     read_runtime
 fi
 
@@ -107,7 +125,7 @@ settings=$(mktemp "$STATE/settings.XXXXXXXX")
 printf '%s\n%s\n%s\n' "$GAME_DIR" "$BOTTLE" "$FAST_SERVER" > "$settings"
 /bin/mv -f "$settings" "$STATE/settings"
 if [ "$MACOS_PERF" -eq 1 ]; then
-    printf 'Graphics V5 macOS perf pronto. Esegui bash Play.command --macos-perf --check.\n'
+    printf 'Graphics V5 Wave 12 pronto. Esegui bash Play.command --macos-perf --check.\n'
 else
     printf 'Graphics V5 pronto. Apri Play.command oppure esegui ./Play.command --check.\n'
 fi

@@ -1,0 +1,177 @@
+diff --git a/crates/victory-gpu/src/pipeline.rs b/crates/victory-gpu/src/pipeline.rs
+--- a/crates/victory-gpu/src/pipeline.rs
++++ b/crates/victory-gpu/src/pipeline.rs
+@@ -467,13 +467,13 @@
+ 
+ /// Whether `shaders` are a pipeline of the structure builder.
+ #[cfg(windows)]
+-fn of_builder(shaders: &[Arc<Shader>]) -> bool {
++fn of_builder(shaders: &[(&str, &[u8])]) -> bool {
+     use victory_shader::{Container, FourCC};
+-    let [shader] = shaders else { return false };
+-    if shader.stage != "compute" {
++    let [(stage, bytes)] = shaders else { return false };
++    if *stage != "compute" {
+         return false;
+     }
+-    let Ok(c) = Container::parse(&shader.container) else {
++    let Ok(c) = Container::parse(bytes) else {
+         return false;
+     };
+     c.part(FourCC::DXIL)
+@@ -514,12 +514,17 @@
+     }
+ }
+ 
++#[cfg(windows)]
++fn builder_allowed() -> bool {
++    static ALLOWED: OnceLock<bool> = OnceLock::new();
++    *ALLOWED.get_or_init(|| std::env::var_os("VICTORY_BVH_BUILDER").is_some_and(|v| v == "1"))
++}
++
+ /// At a dispatch of a builder pipeline: whether the builder runs (see
+ /// [`Builder`]).
+ #[cfg(windows)]
+ pub(crate) fn builder_runs() -> bool {
+-    static ALLOWED: OnceLock<bool> = OnceLock::new();
+-    if !*ALLOWED.get_or_init(|| std::env::var_os("VICTORY_BVH_BUILDER").is_some_and(|v| v == "1")) {
++    if !builder_allowed() {
+         return false;
+     }
+     let mut b = BUILDER.lock().unwrap_or_else(|e| e.into_inner());
+@@ -717,7 +722,7 @@
+     /// What its host pipeline is made from, and the host pipeline once made
+     /// (by a worker: the title may release the pipeline meanwhile).
+     #[cfg(windows)]
+-    host: Arc<make::Pending>,
++    host: Option<Arc<make::Pending>>,
+     /// One of the ray-tracing structure builder's ([`Builder`]).
+     #[cfg(windows)]
+     builder: bool,
+@@ -756,7 +761,7 @@
+     if this.is_null() {
+         return None;
+     }
+-    make::ready(&pipeline(this).host)
++    make::ready(pipeline(this).host.as_ref()?)
+ }
+ 
+ /// Host pipelines queued and not made yet.
+@@ -829,7 +834,7 @@
+         let p = pipeline(this);
+         skipped_shader(p)
+             .map(|hash| format!("skipped shader {hash}"))
+-            .or_else(|| make::missing(&p.host))
++            .or_else(|| p.host.as_ref().and_then(|host| make::missing(host)))
+     };
+     if let Some(why) = why {
+         note_why(why);
+@@ -856,39 +861,52 @@
+ }
+ 
+ /// The stage's container, if it has one.
+-fn copy(stage: &'static str, code: &Bytecode) -> Option<Arc<Shader>> {
++fn stage_bytes<'a>(stage: &'static str, code: &'a Bytecode) -> Option<(&'static str, &'a [u8])> {
+     if code.code.is_null() || code.size == 0 {
+         return None;
+     }
+     // SAFETY: the title passes `size` bytes of shader code.
+-    Some(shader(stage, unsafe {
+-        std::slice::from_raw_parts(code.code, code.size)
+-    }))
++    Some((stage, unsafe { std::slice::from_raw_parts(code.code, code.size) }))
+ }
+ 
+ fn hand_out(
+-    shaders: Vec<Arc<Shader>>,
++    stages: Vec<(&'static str, &[u8])>,
+     #[cfg(windows)] graphics: Option<Box<host::GraphicsState>>,
+     iid: *const Iid,
+     out: *mut This,
+ ) -> HRESULT {
++    #[cfg(windows)]
++    let builder = of_builder(&stages);
++    #[cfg(windows)]
++    let omit = builder && !builder_allowed();
++    #[cfg(not(windows))]
++    let omit = false;
++    let shaders: Vec<_> = if omit {
++        // Keep the title's pipeline object for the existing dispatch guard,
++        // with no shader copy in the shared cache or host creation job.
++        let bytes = stages.iter().map(|(_, code)| code.len()).sum::<usize>();
++        tracing::info!(bytes, "disabled BVH builder pipeline omitted from host");
++        Vec::new()
++    } else {
++        stages.into_iter().map(|(stage, code)| shader(stage, code)).collect()
++    };
+     tracing::trace!(?shaders, "pipeline state");
+     #[cfg(windows)]
+-    let host = Arc::new(make::Pending::new(shaders.clone(), graphics));
+-    #[cfg(windows)]
+-    known::note(host.key(), &shaders, host.graphics.as_deref());
+-    #[cfg(windows)]
+-    make::early(&host);
+-    #[cfg(windows)]
+-    let builder = of_builder(&shaders);
+-    #[cfg(windows)]
+-    if builder {
+-        // Another stage: the group is looked at again at its next dispatch.
+-        let mut b = BUILDER.lock().unwrap_or_else(|e| e.into_inner());
+-        b.pipelines.push(host.clone());
+-        b.whole = false;
+-        BUILT.store(false, std::sync::atomic::Ordering::Relaxed);
+-    }
++    let host = if omit {
++        None
++    } else {
++        let host = Arc::new(make::Pending::new(shaders.clone(), graphics));
++        known::note(host.key(), &shaders, host.graphics.as_deref());
++        make::early(&host);
++        if builder {
++            // Another stage: the group is looked at again at its next dispatch.
++            let mut b = BUILDER.lock().unwrap_or_else(|e| e.into_inner());
++            b.pipelines.push(host.clone());
++            b.whole = false;
++            BUILT.store(false, std::sync::atomic::Ordering::Relaxed);
++        }
++        Some(host)
++    };
+     let pipeline = Box::new(Pipeline {
+         object: Object::new(&FUNCTIONS),
+         packet: [0; 8],
+@@ -914,7 +932,7 @@
+         return E_INVALIDARG;
+     };
+     let stages = GRAPHICS_STAGES.iter().zip(&desc.stages);
+-    let shaders = stages.filter_map(|(s, c)| copy(s, c)).collect();
++    let shaders = stages.filter_map(|(s, c)| stage_bytes(s, c)).collect();
+     hand_out(
+         shaders,
+         #[cfg(windows)]
+@@ -936,7 +954,7 @@
+         return E_INVALIDARG;
+     };
+     hand_out(
+-        copy("compute", &desc.stage).into_iter().collect(),
++        stage_bytes("compute", &desc.stage).into_iter().collect(),
+         #[cfg(windows)]
+         None,
+         iid,
+@@ -1028,7 +1046,7 @@
+         if let Some(stage) = stage {
+             // SAFETY: a shader subobject has its bytecode at +8.
+             let code = unsafe { &*desc.stream.add(at + 8).cast::<Bytecode>() };
+-            shaders.extend(copy(stage, code));
++            shaders.extend(stage_bytes(stage, code));
+         }
+         #[cfg(windows)]
+         // SAFETY: a whole subobject of this kind lies at `at`.
+@@ -1209,7 +1227,7 @@
+         assert_eq!(shaders(p), [("mesh", ms.to_vec()), ("pixel", ps.to_vec())]);
+         #[cfg(windows)]
+         {
+-            let g = pipeline(p).host.graphics.as_deref().unwrap();
++            let g = pipeline(p).host.as_ref().unwrap().graphics.as_deref().unwrap();
+             assert_eq!(g.topology.0, 3);
+             assert_eq!(
+                 (g.targets.NumRenderTargets, g.targets.RTFormats[0].0),

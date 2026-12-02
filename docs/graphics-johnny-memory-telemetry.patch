@@ -1,0 +1,160 @@
+diff --git a/crates/victory-gpu/src/host.rs b/crates/victory-gpu/src/host.rs
+--- a/crates/victory-gpu/src/host.rs
++++ b/crates/victory-gpu/src/host.rs
+@@ -18,6 +18,8 @@
+ use windows::Win32::UI::WindowsAndMessaging::*;
+ use windows::core::{Interface, PCWSTR, w};
+ 
++mod memory_telemetry;
++
+ /// Resource states without the console's own bits (compression hints from
+ /// bit 25 up), which the host rejects.
+ pub(crate) fn pc_state(state: u32) -> u32 {
+@@ -439,6 +441,60 @@
+     crate::resource::let_go_idle();
+ }
+ 
++/// Emit memory counters before taking the submission lock. The queue lock
++/// covers only a snapshot, never the operating-system queries or the log.
++fn sample_memory(host: &Host) {
++    static ENABLED: OnceLock<bool> = OnceLock::new();
++    if !*ENABLED.get_or_init(|| std::env::var_os("VICTORY_MEMORY_TELEMETRY").is_some_and(|v| v == "1")) {
++        return;
++    }
++    static NEXT_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
++    let elapsed_ms = now_ms();
++    if !memory_telemetry::sample_due(&NEXT_MS, elapsed_ms) {
++        return;
++    }
++    let (finished, sample) = {
++        let retired = RETIRED.lock().unwrap_or_else(|e| e.into_inner());
++        let finished = FINISHED.load(Ordering::Acquire);
++        let groups = retired.iter().map(|(target, _)| (*target, 1));
++        (finished, memory_telemetry::QueueSample::from_groups(groups, finished, bury_lag()))
++    };
++    let (private, working_set) = process_memory_bytes();
++    let video = host.video_memory_groups();
++    tracing::info!(
++        elapsed_ms,
++        frame = crate::frame::current(),
++        submitted_started = STARTED.load(Ordering::Acquire),
++        submitted_finished = finished,
++        retirement_lag = bury_lag(),
++        retire_pending = sample.pending,
++        retire_eligible = sample.eligible,
++        retire_oldest_target = ?sample.oldest_target,
++        retire_oldest_age_submissions = ?sample.oldest_age(finished),
++        process_private_bytes = ?private,
++        process_working_set_bytes = ?working_set,
++        dxgi_local_budget_bytes = ?video.map(|[local, _]| local[0]),
++        dxgi_local_usage_bytes = ?video.map(|[local, _]| local[1]),
++        dxgi_nonlocal_budget_bytes = ?video.map(|[_, nonlocal]| nonlocal[0]),
++        dxgi_nonlocal_usage_bytes = ?video.map(|[_, nonlocal]| nonlocal[1]),
++        "graphics memory sample"
++    );
++}
++
++fn process_memory_bytes() -> (Option<usize>, Option<usize>) {
++    use windows_sys::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX};
++    use windows_sys::Win32::System::Threading::GetCurrentProcess;
++    let mut counters = PROCESS_MEMORY_COUNTERS_EX {
++        cb: size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32,
++        ..Default::default()
++    };
++    // SAFETY: the documented extended structure, with its size, for our process.
++    let ok = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), (&raw mut counters).cast(), counters.cb) };
++    // Wine can report success while leaving the extended private counter at zero.
++    let reported = |bytes| (ok != 0 && bytes != 0).then_some(bytes);
++    (reported(counters.PrivateUsage), reported(counters.WorkingSetSize))
++}
++
+ /// The number of the newest submission begun, and of the newest of which all
+ /// before it have finished too.
+ pub(crate) fn submissions() -> (u64, u64) {
+@@ -5418,6 +5474,7 @@
+         crate::copystat::submission_begins();
+         // One submission at a time from preparation to copy-back: snapshots
+         // and the ranges shaders write are per host copy, not per submission.
++        sample_memory(self);
+         let mut stage = crate::timeline::span("submit: the submission lock");
+         let mut submitted = self.submitted.lock().unwrap_or_else(|e| e.into_inner());
+         let was_working = working(true);
+diff --git a/crates/victory-gpu/src/host/memory_telemetry.rs b/crates/victory-gpu/src/host/memory_telemetry.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/victory-gpu/src/host/memory_telemetry.rs
+@@ -0,0 +1,74 @@
++use std::sync::atomic::{AtomicU64, Ordering};
++
++const INTERVAL_MS: u64 = 5_000;
++
++/// Claim at most one sample per interval even with concurrent submissions.
++pub(super) fn sample_due(next_ms: &AtomicU64, now_ms: u64) -> bool {
++    let next = next_ms.load(Ordering::Relaxed);
++    now_ms >= next
++        && next_ms.compare_exchange(next, now_ms.saturating_add(INTERVAL_MS), Ordering::Relaxed, Ordering::Relaxed).is_ok()
++}
++
++#[derive(Default, Debug, PartialEq, Eq)]
++pub(super) struct QueueSample {
++    pub(super) pending: usize,
++    pub(super) eligible: usize,
++    pub(super) oldest_target: Option<u64>,
++}
++
++impl QueueSample {
++    pub(super) fn from_groups(groups: impl Iterator<Item = (u64, usize)>, finished: u64, lag: u64) -> Self {
++        let eligible_through = finished.saturating_sub(lag);
++        let mut sample = Self::default();
++        for (target, count) in groups {
++            sample.pending += count;
++            if target <= eligible_through {
++                sample.eligible += count;
++            }
++            sample.oldest_target = Some(sample.oldest_target.map_or(target, |oldest| oldest.min(target)));
++        }
++        sample
++    }
++
++    /// Completed submission numbers beyond the oldest target. This is a
++    /// queue age in submissions, not elapsed time since the object was queued.
++    pub(super) fn oldest_age(&self, finished: u64) -> Option<u64> {
++        self.oldest_target.map(|target| finished.saturating_sub(target))
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn sample_cadence_handles_the_first_tick_and_prevents_duplicates() {
++        let next_ms = AtomicU64::new(0);
++        assert!(sample_due(&next_ms, 0));
++        assert!(!sample_due(&next_ms, 0));
++        assert!(!sample_due(&next_ms, 4_999));
++        assert!(sample_due(&next_ms, 5_000));
++        assert!(sample_due(&next_ms, 30_000));
++        assert!(!sample_due(&next_ms, 30_001));
++    }
++
++    #[test]
++    fn queue_sample_counts_eligible_objects_behind_a_newer_target() {
++        let fifo = QueueSample::from_groups([(80, 1), (20, 1), (20, 1)].into_iter(), 84, 64);
++        let sorted = QueueSample::from_groups([(20, 2), (80, 1)].into_iter(), 84, 64);
++        assert_eq!(fifo, sorted);
++        assert_eq!(fifo, QueueSample { pending: 3, eligible: 2, oldest_target: Some(20) });
++        assert_eq!(fifo.oldest_age(84), Some(64));
++    }
++
++    #[test]
++    fn queue_sample_distinguishes_empty_from_a_target_ahead_of_completion() {
++        let empty = QueueSample::from_groups(std::iter::empty(), 83, 64);
++        assert_eq!(empty, QueueSample::default());
++        assert_eq!(empty.oldest_age(83), None);
++        let future = QueueSample::from_groups([(84, 1)].into_iter(), 83, 64);
++        assert_eq!(future.eligible, 0);
++        assert_eq!(future.oldest_target, Some(84));
++        assert_eq!(future.oldest_age(83), Some(0));
++    }
++}

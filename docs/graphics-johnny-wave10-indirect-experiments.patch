@@ -1,0 +1,214 @@
+diff --git a/crates/victory-gpu/src/indirect.rs b/crates/victory-gpu/src/indirect.rs
+--- a/crates/victory-gpu/src/indirect.rs
++++ b/crates/victory-gpu/src/indirect.rs
+@@ -425,8 +425,19 @@
+     #[cfg(feature = "diagnostics")]
+     let batched = source == batch::SOURCE;
+     let budget = 1u32 << budget_shift();
++    let experiment = (source == batch::SOURCE)
++        .then(|| std::env::var("VICTORY_INDIRECT_EXPERIMENT").ok())
++        .flatten();
++    let (compute_load3, mesh_local_stats) = match experiment.as_deref() {
++        Some("compute-load3") => (1, 0),
++        Some("mesh-local-stats") => (0, 1),
++        _ => (0, 0),
++    };
++    if compute_load3 != 0 || mesh_local_stats != 0 {
++        tracing::info!(experiment = ?experiment, "indirect clamp experiment");
++    }
+     let source = &format!(
+-        "#define BUDGET {budget}u\n#define WIDEST {}u\n#define REST {}\n{source}",
++        "#define BUDGET {budget}u\n#define WIDEST {}u\n#define REST {}\n#define COMPUTE_LOAD3 {compute_load3}\n#define MESH_LOCAL_STATS {mesh_local_stats}\n{source}",
+         widest(amd(device)),
+         rest()
+     );
+@@ -3239,6 +3250,82 @@
+         }
+     }
+ 
++    #[test]
++    fn indirect_experiments_match_hardware_clamp() {
++        let mut gpu = WarpHarness::on(false).expect("a hardware D3D12 adapter");
++        const RECORDS: usize = 96;
++        const STRIDE: u64 = 32;
++        let sources: Vec<_> = (0..batch::SOURCES)
++            .map(|_| gpu.shared_buffer(64 << 10))
++            .collect();
++        let (_budget, budget_ptr, budget_gpu) = gpu.shared_buffer(256);
++        let (back, back_ptr, _) = gpu.shared_buffer(64 << 10);
++        let dst = gpu.default_uav(64 << 10);
++        let (_table, table_ptr, table_gpu) = gpu.shared_buffer(batch::TABLE);
++        let source_types = [
++            [130, 1, 1],
++            [17, 7, 3],
++            [0, 7, 3],
++            [u32::MAX, 1, 1],
++            [1, 65_536, 3],
++            [1, 0, 5],
++            [4, 8, 1],
++            [3, 5, 107],
++        ];
++        let ids = std::array::from_fn(|i| (i + 1) as u64);
++        let addresses = std::array::from_fn(|i| sources[i].2);
++        // SAFETY: all input records fit within their mapped source.
++        for r in 0..RECORDS {
++            let at = unsafe { sources[r % batch::SOURCES].1.add(r * STRIDE as usize).cast::<u32>() };
++            for (w, value) in source_types[(r * 7 + r / 16) % source_types.len()].into_iter().enumerate() {
++                unsafe { at.add(w).write_volatile(value) };
++            }
++        }
++
++        let mut samples = Vec::new();
++        for (compute, mesh) in [(0, 0), (1, 0), (0, 1)] {
++            let source = format!(
++                "#undef COMPUTE_LOAD3\n#undef MESH_LOCAL_STATS\n#define COMPUTE_LOAD3 {compute}\n#define MESH_LOCAL_STATS {mesh}\n{}",
++                batch::SOURCE
++            );
++            let pass = make_from(&gpu.device, &source).expect("experiment's compute clamp");
++            // SAFETY: nothing is using the mapped table or budget while CPU fills them.
++            let mut table = unsafe {
++                std::ptr::write_bytes(budget_ptr, 0, 256);
++                batch::Table::new(table_ptr, 0, ids)
++            };
++            for r in 0..RECORDS {
++                let kind = if r % 2 == (r / 16) % 2 { 2 } else { 10 };
++                assert_eq!(
++                    table.place(ids[r % batch::SOURCES], r as u64 * STRIDE, kind),
++                    Some(r as u64 * u64::from(batch::SLOT)),
++                );
++            }
++            batch::record(&pass, &gpu.list, (&dst, D3D12_RESOURCE_STATE_COMMON), budget_gpu, addresses, table_gpu);
++            // SAFETY: the command list is open and both copy resources are live.
++            unsafe {
++                gpu.list.ResourceBarrier(&[transition(&dst, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT, D3D12_RESOURCE_STATE_COPY_SOURCE)]);
++                gpu.list.CopyBufferRegion(&back, 0, &dst, 0, RECORDS as u64 * u64::from(batch::SLOT));
++                gpu.list.ResourceBarrier(&[transition(&dst, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COMMON)]);
++            }
++            gpu.submit_and_wait();
++            // SAFETY: the fence has completed and the respective buffers are mapped.
++            let budget: Vec<_> = (0..5).map(|w| unsafe { budget_ptr.cast::<u32>().add(w).read_volatile() }).collect();
++            let output: Vec<_> = (0..RECORDS)
++                .map(|r| {
++                    let record = unsafe { back_ptr.add(r * batch::SLOT as usize).cast::<u32>() };
++                    std::array::from_fn::<_, 3, _>(|w| unsafe { record.add(w).read_volatile() })
++                })
++                .collect();
++            samples.push((budget, output));
++        }
++        assert!(samples[0].0[1] > 0 && samples[0].0[2] > 0, "mesh statistics were written");
++        assert!(samples[0].1.iter().any(|r| r[0] > 0), "the clamp wrote active records");
++        assert_eq!(samples[0], samples[1], "compute vector loads must preserve records and counters");
++        assert_eq!(samples[0], samples[2], "mesh reduction must preserve records and counters");
++        println!("D3D12 hardware fixture verified all 96 indirect records and 5 counters");
++    }
++
+     /// Records past the list's budget come out empty, and one read by many
+     /// executions is charged for each.
+     #[test]
+diff --git a/crates/victory-gpu/src/indirect/batch.rs b/crates/victory-gpu/src/indirect/batch.rs
+--- a/crates/victory-gpu/src/indirect/batch.rs
++++ b/crates/victory-gpu/src/indirect/batch.rs
+@@ -60,6 +60,9 @@
+ groupshared uint all_fit;
+ groupshared uint largest_asked;
+ groupshared uint all_asked;
++#if MESH_LOCAL_STATS
++groupshared uint mesh_asked[64];
++#endif
+ uint load(uint source, uint at) {
+     if (source < 8) {
+         if (source < 4) {
+@@ -84,6 +87,28 @@
+     if (source == 14) return src14.Load(at);
+     return src15.Load(at);
+ }
++#if COMPUTE_LOAD3
++uint3 load_dispatch(uint source, uint at) {
++    switch (source) {
++        case 0: return src0.Load3(at);
++        case 1: return src1.Load3(at);
++        case 2: return src2.Load3(at);
++        case 3: return src3.Load3(at);
++        case 4: return src4.Load3(at);
++        case 5: return src5.Load3(at);
++        case 6: return src6.Load3(at);
++        case 7: return src7.Load3(at);
++        case 8: return src8.Load3(at);
++        case 9: return src9.Load3(at);
++        case 10: return src10.Load3(at);
++        case 11: return src11.Load3(at);
++        case 12: return src12.Load3(at);
++        case 13: return src13.Load3(at);
++        case 14: return src14.Load3(at);
++        default: return src15.Load3(at);
++    }
++}
++#endif
+ [RootSignature(RS)]
+ [numthreads(64, 1, 1)]
+ void main(uint3 id : SV_DispatchThreadID, uint gi : SV_GroupIndex) {
+@@ -109,8 +134,18 @@
+         job = jobs.Load4(16 + id.x * 16);
+         kind = (job.x >> 4) & 15;
+         words = min((job.x >> 8) & 15, 5);
+-        for (uint w = 0; w < words; w++) {
+-            record[w] = load(job.x & 15, job.y + w * 4);
++#if COMPUTE_LOAD3
++        if (kind == 2 && words == 3) {
++            uint3 g = load_dispatch(job.x & 15, job.y);
++            record[0] = g.x;
++            record[1] = g.y;
++            record[2] = g.z;
++        } else
++#endif
++        {
++            for (uint w = 0; w < words; w++) {
++                record[w] = load(job.x & 15, job.y + w * 4);
++            }
+         }
+         if (kind <= 1) {
+             if (record[0] >= 1u << 23) {
+@@ -148,18 +183,32 @@
+         cost = (times > 0 && cost > 0xffffffffu / times) ? 0xffffffffu : (cost * times);
+     }
+     costs[gi] = cost;
++#if MESH_LOCAL_STATS
++    mesh_asked[gi] = asked;
++#endif
+     GroupMemoryBarrierWithGroupSync();
++#if !MESH_LOCAL_STATS
+     if (active && kind > 2) {
+         uint was;
+         InterlockedMax(largest_asked, asked, was);
+         InterlockedAdd(all_asked, min(asked, 1u << 24), was);
+     }
++#endif
+     uint n = min(64u, count - first);
+     if (gi == 0) {
+         uint group_cost = 0;
+         uint biggest = 0;
+         bool overflow = false;
++#if MESH_LOCAL_STATS
++        uint mesh_max = 0;
++        uint mesh_total = 0;
++#endif
+         for (uint j = 0; j < n; j++) {
++#if MESH_LOCAL_STATS
++            uint request = mesh_asked[j];
++            mesh_max = max(mesh_max, request);
++            mesh_total += min(request, 1u << 24);
++#endif
+             uint c = costs[j];
+             if (c > 0) {
+                 if (c > 0xffffffffu - group_cost) {
+@@ -170,6 +219,10 @@
+                 biggest = max(biggest, c);
+             }
+         }
++#if MESH_LOCAL_STATS
++        largest_asked = mesh_max;
++        all_asked = mesh_total;
++#endif
+         if (group_cost == 0 && !overflow) {
+             all_fit = 1;
+         } else {

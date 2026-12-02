@@ -34,18 +34,25 @@ class TestPlayCommandArgs(unittest.TestCase):
     def test_runtime_profiles_are_isolated_and_patch_order_is_preserved(self) -> None:
         common = REPO_ROOT / "scripts/graphics-v5-common.sh"
         env = dict(os.environ, GRAPHICS_V5_HOME="/tmp/Graphics V5")
-        for mode in ("0", "1"):
-            with self.subTest(mode=mode):
+        for mode, fifo in (("0", "0"), ("1", "0"), ("1", "1")):
+            with self.subTest(mode=mode, fifo=fifo):
                 result = subprocess.run(
-                    ["bash", "-c", 'source "$1"; select_runtime_profile "$2"; printf "%s\\n" "$STATE" "$BIN" "$PATCHES"', "_", str(common), mode],
+                    ["bash", "-c", 'source "$1"; select_runtime_profile "$2" "$3"; printf "%s\\n" "$STATE" "$BIN" "$PATCHES"', "_", str(common), mode, fifo],
                     env=env, capture_output=True, text=True, check=True)
                 state, binary, patches = result.stdout.splitlines()
                 expected = "/tmp/Graphics V5" + ("-macos-perf" if mode == "1" else "")
                 self.assertEqual(state, expected)
-                self.assertEqual(binary, expected + "/bin")
+                self.assertEqual(binary, expected + ("/bin-wave12" if mode == "1" else "/bin"))
                 expected_patches = ["docs/graphics-v5-v4-base.patch", "docs/graphics-v5-xor-water-recovery.patch"]
                 if mode == "1":
-                    expected_patches += ["docs/graphics-v5-rosetta-wide-stores.patch", "docs/graphics-v5-macos-perf.patch"]
+                    expected_patches += [
+                        "docs/graphics-v5-rosetta-wide-stores.patch",
+                        "docs/graphics-v5-macos-perf.patch",
+                        "docs/graphics-johnny-memory-telemetry.patch",
+                        "docs/graphics-wave12-disabled-bvh-pipelines.patch",
+                    ]
+                    if fifo == "0":
+                        expected_patches.append("docs/graphics-wave12-retirement.patch")
                 self.assertEqual(patches.split(), expected_patches)
 
     def test_cx_app_uses_quoted_z_drive_path(self) -> None:

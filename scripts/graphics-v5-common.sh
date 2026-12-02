@@ -37,6 +37,20 @@ read_runtime() {
     [ -f "$BIN/runtime.sha256" ] || fail 'Installazione mancante. Esegui Setup.command.'
     (cd "$BIN" && /usr/bin/shasum -a 256 -c runtime.sha256 >/dev/null) ||
         fail 'Il controllo di integrità del runtime è fallito. Ripristina i file originali o prepara una nuova cartella con GRAPHICS_V5_HOME.'
+    if [ "$BIN" = "$STATE/bin-wave12" ]; then
+        local wave12_patch=docs/graphics-v5-macos-perf.patch expected_hash
+        expected_hash=$(/usr/bin/shasum -a 256 "$ROOT/$wave12_patch" | cut -d' ' -f1)
+        runtime_has_patch "$wave12_patch" "$expected_hash" ||
+            fail 'Il runtime non corrisponde alla Wave 12. Esegui Setup.command --macos-perf in un GRAPHICS_V5_HOME dedicato.'
+    fi
+}
+
+runtime_has_patch() {
+    [ -f "$BIN/build-manifest.txt" ] &&
+        /usr/bin/awk -v patch="$1" -v hash="${2:-}" '
+            $1 == "patch:" && $3 == patch && NF == 3 && (hash == "" || $2 == hash) { found=1 }
+            END { exit !found }
+        ' "$BIN/build-manifest.txt"
 }
 
 PATCHES="docs/graphics-v5-v4-base.patch docs/graphics-v5-xor-water-recovery.patch"
@@ -44,9 +58,20 @@ PATCHES="docs/graphics-v5-v4-base.patch docs/graphics-v5-xor-water-recovery.patc
 # Keep experimental builds, settings, logs and caches separate from the baseline.
 select_runtime_profile() {
     if [ "$1" -eq 1 ]; then
-        STATE="${STATE}-macos-perf"
-        BIN="$STATE/bin"
-        PATCHES="$PATCHES docs/graphics-v5-rosetta-wide-stores.patch docs/graphics-v5-macos-perf.patch"
+        STATE="${GRAPHICS_V5_HOME:-"$HOME/Library/Application Support/3r1/Graphics-Johnny-Lab"}-macos-perf"
+        if [ -z "${GRAPHICS_V5_BOTTLES:-}" ] && [ -d "$STATE/bottles" ]; then
+            BOTTLES="$STATE/bottles"
+        fi
+        if [ -z "${GRAPHICS_V5_CROSSOVER_APP:-}" ] && [ -d "$STATE/CrossOver-GPTK4.app" ]; then
+            CX_APP="$STATE/CrossOver-GPTK4.app"
+            CX_ROOT="$CX_APP/Contents/SharedSupport/CrossOver"
+            WINE="$CX_ROOT/bin/wine"
+        fi
+        BIN="$STATE/bin-wave12"
+        PATCHES="$PATCHES docs/graphics-v5-rosetta-wide-stores.patch docs/graphics-v5-macos-perf.patch docs/graphics-johnny-memory-telemetry.patch docs/graphics-wave12-disabled-bvh-pipelines.patch"
+        if [ "${2:-0}" -eq 0 ]; then
+            PATCHES="$PATCHES docs/graphics-wave12-retirement.patch"
+        fi
     fi
 }
 

@@ -1,0 +1,289 @@
+diff --git a/crates/victory-gpu/src/draw.rs b/crates/victory-gpu/src/draw.rs
+--- a/crates/victory-gpu/src/draw.rs
++++ b/crates/victory-gpu/src/draw.rs
+@@ -5218,7 +5218,7 @@
+ /// The host command signature for one argument of `kind` with records
+ /// `stride` bytes apart (no root arguments, so no root signature), made
+ /// once and cached in a lock-free static table (zero TLS, zero lock, zero COM refcount).
+-fn host_signature(kind: u32, stride: u32) -> Option<&'static ID3D12CommandSignature> {
++pub(crate) fn host_signature(kind: u32, stride: u32) -> Option<&'static ID3D12CommandSignature> {
+     use std::sync::atomic::{AtomicPtr, AtomicU64, Ordering};
+     const SLOTS: usize = 32;
+     // Key packed as `(kind as u64 + 1) | ((stride as u64) << 32)` (0 = empty).
+diff --git a/crates/victory-gpu/src/host.rs b/crates/victory-gpu/src/host.rs
+--- a/crates/victory-gpu/src/host.rs
++++ b/crates/victory-gpu/src/host.rs
+@@ -7863,7 +7863,7 @@
+ 
+     /// [`HostList::scratch`]: the buffer, the offset in it, its cached GPU VA,
+     /// and the CPU pointer.
+-    fn scratch_at(&self, len: u64, align: u64) -> Option<(ID3D12Resource, u64, u64, *mut u8)> {
++    pub(crate) fn scratch_at(&self, len: u64, align: u64) -> Option<(ID3D12Resource, u64, u64, *mut u8)> {
+         let host = host()?;
+         let align = align.max(256);
+         let len = len.max(1).next_multiple_of(256);
+diff --git a/crates/victory-gpu/src/indirect.rs b/crates/victory-gpu/src/indirect.rs
+--- a/crates/victory-gpu/src/indirect.rs
++++ b/crates/victory-gpu/src/indirect.rs
+@@ -681,7 +681,16 @@
+ ) -> Option<(batch::Table, ID3D12Resource)> {
+     let c = batch_clamp()?;
+     let budget = list.budget()?;
+-    let (jobs, at) = list.scratch(batch::TABLE)?;
++    let (table_buffer, table_offset, jobs, at) = list.scratch_at(batch::TABLE, 256)?;
++    static TIGHT_GRID: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    let grid = if *TIGHT_GRID.get_or_init(|| {
++        std::env::var_os("VICTORY_CLAMP_TIGHT_GRID").is_some_and(|v| v == "1")
++    }) {
++        crate::draw::host_signature(D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH.0 as u32, 12)
++            .map(|signature| (signature, &table_buffer, table_offset))
++    } else {
++        None
++    };
+     let (dst, base, before) = list.batch_place()?;
+     let gpu = |b: &ID3D12Resource| {
+         // SAFETY: a live buffer.
+@@ -704,10 +713,16 @@
+     crate::copystat::add(crate::copystat::C::IndirectBounded, 1);
+     list.flush_barriers();
+     list.profile_op(crate::gpu_profile::OpKind::Clamp, || crate::gpu_profile::builtin::INDIRECT_CLAMP_BATCH);
+-    batch::record(c, &list.list, (&dst, before), budget, sources, jobs);
++    batch::record(c, &list.list, (&dst, before), budget, sources, jobs, grid);
+     // SAFETY: the list's own upload memory of that many bytes, 256-byte
+     // aligned, until it is reset.
+-    Some((unsafe { batch::Table::new(at, base, ids) }, dst))
++    let mut table = unsafe { batch::Table::new(at, base, ids) };
++    if grid.is_some() {
++        static FIRST: std::sync::Once = std::sync::Once::new();
++        FIRST.call_once(|| tracing::info!("batched indirect clamp uses the recorded grid size"));
++        table.set_tight_grid();
++    }
++    Some((table, dst))
+ }
+ 
+ /// The batched clamp's root signature and pipeline on `device`, for the
+@@ -3089,7 +3104,7 @@
+                         src_ptr.cast::<u32>().add(w).write_volatile(word);
+                     }
+                     if batched {
+-                        batch::record(&pass, &gpu.list, (&dst, D3D12_RESOURCE_STATE_COMMON), budget_gpu, [src_gpu; batch::SOURCES], table_gpu);
++                        batch::record(&pass, &gpu.list, (&dst, D3D12_RESOURCE_STATE_COMMON), budget_gpu, [src_gpu; batch::SOURCES], table_gpu, None);
+                         let mut ids = [0u64; batch::SOURCES];
+                         ids[0] = 1;
+                         assert_eq!(batch::Table::new(table_ptr, 0, ids).place(1, 0, 2), Some(0));
+@@ -3205,7 +3220,7 @@
+                 if batched {
+                     let mut srcs = [src_gpu; batch::SOURCES];
+                     srcs[1] = other_gpu;
+-                    batch::record(&pass, &warp.list, (&dst, D3D12_RESOURCE_STATE_COMMON), budget_gpu, srcs, table_gpu);
++                    batch::record(&pass, &warp.list, (&dst, D3D12_RESOURCE_STATE_COMMON), budget_gpu, srcs, table_gpu, None);
+                     // SAFETY: the mapped table; the list has not run.
+                     let mut ids = [0u64; batch::SOURCES];
+                     (ids[0], ids[1]) = (1, 2);
+@@ -3239,6 +3254,105 @@
+         }
+     }
+ 
++    #[test]
++    fn tight_grid_matches_fixed_grid_on_hardware() {
++        let mut gpu = WarpHarness::on(false).expect("hardware D3D12 adapter");
++        let pass = make_from(&gpu.device, batch::SOURCE).expect("batch clamp");
++        let sig = gpu.signature(2, 12);
++        let source_size = u64::from(batch::JOBS) * u64::from(batch::SLOT);
++        let (_source, src_ptr, src) = gpu.shared_buffer(source_size);
++        let (_budget, budget_ptr, budget) = gpu.shared_buffer(256);
++        let (back, back_ptr, _) = gpu.shared_buffer(source_size);
++        let dst = gpu.default_uav(source_size);
++        // Same GENERIC_READ upload heap used by HostList's live scratch tables.
++        let heap = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_UPLOAD, ..Default::default() };
++        let desc = D3D12_RESOURCE_DESC {
++            Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
++            Width: 256 + batch::TABLE, Height: 1, DepthOrArraySize: 1, MipLevels: 1,
++            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
++            Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
++            ..Default::default()
++        };
++        let mut table = None;
++        let mut ptr = std::ptr::null_mut();
++        // SAFETY: valid upload buffer description and output pointers.
++        let (table_buffer, table_gpu, table_ptr) = unsafe {
++            gpu.device.CreateCommittedResource(
++                &heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_GENERIC_READ,
++                None, &mut table,
++            ).unwrap();
++            let table: ID3D12Resource = table.unwrap();
++            table.Map(0, None, Some(&mut ptr)).unwrap();
++            let gpu_va = table.GetGPUVirtualAddress();
++            (table, gpu_va + 256, ptr.cast::<u8>().add(256))
++        };
++        for records in [0, 1, 63, 64, 65, batch::JOBS] {
++            let mut reference = None;
++            for tight in [false, true] {
++                // SAFETY: previous submits finished. All records fit the mapped source.
++                unsafe {
++                    std::ptr::write_bytes(budget_ptr, 0, 256);
++                    for i in 0..records as usize {
++                        let at = src_ptr.add(i * batch::SLOT as usize).cast::<u32>();
++                        for (j, v) in [i as u32 % 31 + 1, 2, 3].into_iter().enumerate() {
++                            at.add(j).write_volatile(v);
++                        }
++                    }
++                }
++                let grid = tight.then_some((&sig, &table_buffer, 256));
++                batch::record(
++                    &pass, &gpu.list, (&dst, D3D12_RESOURCE_STATE_COMMON), budget,
++                    [src; batch::SOURCES], table_gpu, grid,
++                );
++                let mut ids = [0; batch::SOURCES];
++                ids[0] = 1;
++                // SAFETY: the upload buffer holds an aligned table; list has not run.
++                let mut table = unsafe { batch::Table::new(table_ptr, 0, ids) };
++                if tight {
++                    table.set_tight_grid();
++                }
++                for i in 0..records {
++                    let at = u64::from(i * batch::SLOT);
++                    assert_eq!(table.place(1, at, if i % 2 == 0 { 2 } else { 10 }), Some(at));
++                }
++                if tight {
++                    // SAFETY: the header is mapped and the grid fields were initialized.
++                    let header = unsafe { std::slice::from_raw_parts(table_ptr.cast::<u32>(), 4) };
++                    assert_eq!(header, [records, records.div_ceil(batch::GROUP_WIDTH), 1, 1]);
++                }
++                // SAFETY: live resources and open command list. Copy only populated records.
++                unsafe {
++                    gpu.list.ResourceBarrier(&[transition(
++                        &dst, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT, D3D12_RESOURCE_STATE_COPY_SOURCE,
++                    )]);
++                    if records > 0 {
++                        gpu.list.CopyBufferRegion(&back, 0, &dst, 0, u64::from(records * batch::SLOT));
++                    }
++                    gpu.list.ResourceBarrier(&[transition(
++                        &dst, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COMMON,
++                    )]);
++                }
++                gpu.submit_and_wait();
++                assert!(unsafe { gpu.device.GetDeviceRemovedReason() }.is_ok());
++                // SAFETY: all writes have completed; only the written words in each record are read.
++                let words: Vec<[u32; 3]> = (0..records as usize).map(|i| unsafe {
++                    let at = back_ptr.add(i * batch::SLOT as usize).cast::<u32>();
++                    std::array::from_fn(|w| at.add(w).read_volatile())
++                }).collect();
++                let counters: Vec<u32> = (0..5).map(|i| unsafe {
++                    budget_ptr.cast::<u32>().add(i).read_volatile()
++                }).collect();
++                if let Some(expected) = &reference {
++                    assert_eq!(&(words, counters), expected, "{records} records");
++                } else {
++                    assert_eq!(words.first(), (records > 0).then_some(&[1, 2, 3]));
++                    reference = Some((words, counters));
++                }
++            }
++        }
++        println!("D3DMetal grid fixture verified 0, 1, 63, 64, 65 and 1024 mixed records");
++    }
++
+     /// Records past the list's budget come out empty, and one read by many
+     /// executions is charged for each.
+     #[test]
+@@ -3255,7 +3369,7 @@
+             let (back, back_ptr, _) = warp.shared_buffer(1024);
+             let (_table, table_ptr, table_gpu) = warp.shared_buffer(batch::TABLE);
+             let dst = warp.default_uav(64 << 10);
+-            batch::record(&pass, &warp.list, (&dst, D3D12_RESOURCE_STATE_COMMON), budget_gpu, [src_gpu; batch::SOURCES], table_gpu);
++            batch::record(&pass, &warp.list, (&dst, D3D12_RESOURCE_STATE_COMMON), budget_gpu, [src_gpu; batch::SOURCES], table_gpu, None);
+             // SAFETY: mapped buffers, which the list has not read yet.
+             let mut table = unsafe {
+                 std::ptr::write_bytes(budget_ptr, 0, 256);
+@@ -3390,7 +3504,7 @@
+                         assert!(record_clamp_as(&gpu.clamp, &gpu.list, (&dst, state), budget_gpu, (&src, u64::from(i % 2048) * 32), None, (2, 12, 1), false));
+                     } else if i % run == 0 {
+                         let k = u64::from(i / run) * batch::TABLE;
+-                        batch::record(&pass, &gpu.list, (&dst, state), budget_gpu, [src_gpu; batch::SOURCES], tables_gpu + k);
++                        batch::record(&pass, &gpu.list, (&dst, state), budget_gpu, [src_gpu; batch::SOURCES], tables_gpu + k, None);
+                         // SAFETY: the mapped table; the list has not run.
+                         let mut ids = [0u64; batch::SOURCES];
+                         ids[0] = 1;
+diff --git a/crates/victory-gpu/src/indirect/batch.rs b/crates/victory-gpu/src/indirect/batch.rs
+--- a/crates/victory-gpu/src/indirect/batch.rs
++++ b/crates/victory-gpu/src/indirect/batch.rs
+@@ -21,6 +21,9 @@
+ pub(crate) const JOBS: u32 = 1024;
+ /// The bytes of its table in upload memory: the count, then the jobs.
+ pub(crate) const TABLE: u64 = 16 + 16 * JOBS as u64;
++/// Dispatch dimensions occupy the remaining three words in the table header.
++pub(super) const GRID_AT: u64 = 4;
++pub(super) const GROUP_WIDTH: u32 = 64;
+ /// The bytes of a clamped record's place in the scratch buffer.
+ pub(crate) const SLOT: u32 = 32;
+ /// The source buffers a pass can read.
+@@ -47,7 +50,7 @@
+ ByteAddressBuffer src13 : register(t13);
+ ByteAddressBuffer src14 : register(t14);
+ ByteAddressBuffer src15 : register(t15);
+-// The count, 12 bytes of nothing, then per job: source (bits 0-3), kind
++// The count, three dispatch dimensions (unused by this shader), then per job: source (bits 0-3), kind
+ // (4-7), words (8-11) and the executions that read it (16-31); the
+ // record's offset in the source; its place in the scratch buffer; nothing.
+ ByteAddressBuffer jobs : register(t16);
+@@ -272,6 +275,7 @@
+     sources: [u64; SOURCES],
+     /// How many executions each job is charged for so far.
+     times: Vec<u32>,
++    tight_grid: bool,
+     /// The job of a record (source, offset, kind).
+     known: std::collections::HashMap<(u32, u32, u32), u32, std::hash::BuildHasherDefault<crate::host::AddressHash>>,
+ }
+@@ -287,6 +291,19 @@
+         // SAFETY: the caller's.
+         unsafe { at.cast::<u32>().write_volatile(0) };
+         Table { at: at as usize, base, sources, ..Table::default() }
++    }
++
++    /// Enables the indirect dispatch header before any record is added.
++    pub(super) fn set_tight_grid(&mut self) {
++        debug_assert!(self.times.is_empty());
++        self.tight_grid = true;
++        // SAFETY: the live table starts with four aligned words.
++        unsafe {
++            let grid = (self.at as *mut u32).add(GRID_AT as usize / 4);
++            grid.write_volatile(0);
++            grid.add(1).write_volatile(1);
++            grid.add(2).write_volatile(1);
++        }
+     }
+ 
+     /// The place in the scratch buffer of the record of `kind` at `offset`
+@@ -322,6 +339,9 @@
+             to.add(2).write_volatile(self.base + i * SLOT);
+             to.add(3).write_volatile(0);
+             table.write_volatile(i + 1);
++            if self.tight_grid && i.is_multiple_of(GROUP_WIDTH) {
++                table.add(GRID_AT as usize / 4).write_volatile(i / GROUP_WIDTH + 1);
++            }
+         }
+         Some(place(i))
+     }
+@@ -338,6 +358,7 @@
+     budget: u64,
+     sources: [u64; SOURCES],
+     jobs: u64,
++    grid: Option<(&ID3D12CommandSignature, &ID3D12Resource, u64)>,
+ ) {
+     let after = transition(
+         dst,
+@@ -359,7 +380,13 @@
+         l.SetComputeRootShaderResourceView(SOURCES as u32, jobs);
+         l.SetComputeRootUnorderedAccessView(SOURCES as u32 + 1, dst.GetGPUVirtualAddress());
+         l.SetComputeRootUnorderedAccessView(SOURCES as u32 + 2, budget);
+-        l.Dispatch(JOBS.div_ceil(64), 1, 1);
++        if let Some((signature, buffer, offset)) = grid {
++            // The mapped upload buffer is kept in GENERIC_READ, which includes
++            // INDIRECT_ARGUMENT. Recording fills it before the list can run.
++            l.ExecuteIndirect(signature, 1, buffer, offset + GRID_AT, None, 0);
++        } else {
++            l.Dispatch(JOBS.div_ceil(GROUP_WIDTH), 1, 1);
++        }
+         // Nothing else the pass writes is read before the next full wait
+         // (the budget, by the next pass): only the records have to be there.
+         l.ResourceBarrier(&[after]);
