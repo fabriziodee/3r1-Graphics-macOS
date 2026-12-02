@@ -15,6 +15,8 @@ Usage: bash scripts/setup-gptk-overlay.sh --gptk-lib "/path/to/gptk/redist/lib" 
 Creates a symlink CX_ROOT overlay pointing lib64/apple_gptk to the supplied
 Apple Game Porting Toolkit library directory (containing external/D3DMetal.framework
 and external/libd3dshared.dylib) while leaving CrossOver.app unmodified.
+When nvngx-on-metalfx.dll is present, also wires the nvngx.dll / nvngx.so
+Wine bridge symlinks for native Apple MetalFX 4 Temporal upscaling.
 USAGE
 }
 
@@ -41,6 +43,7 @@ case "$GPTK_LIB" in /*) ;; *) fail '--gptk-lib deve essere un percorso assoluto.
 case "$OUTPUT" in /*) ;; *) fail '--output deve essere un percorso assoluto.' ;; esac
 
 # Accept either <dir>/external/... or <dir>/redist/lib/external/...
+GPTK_LIB=${GPTK_LIB%/}
 if [ ! -f "$GPTK_LIB/external/libd3dshared.dylib" ] && [ -f "$GPTK_LIB/redist/lib/external/libd3dshared.dylib" ]; then
     GPTK_LIB="$GPTK_LIB/redist/lib"
 fi
@@ -72,9 +75,45 @@ for entry in "$CX_ROOT/lib64"/*; do
     [ "$base" = "apple_gptk" ] && continue
     ln -sfn "$entry" "$OUTPUT/lib64/$base"
 done
-ln -sfn "$GPTK_LIB" "$OUTPUT/lib64/apple_gptk"
+if [ -f "$GPTK_LIB/wine/x86_64-windows/nvngx-on-metalfx.dll" ]; then
+    # Materialize apple_gptk/wine/{x86_64-windows,x86_64-unix} in the overlay so
+    # we can expose nvngx.dll / nvngx.so without mutating the source GPTK_LIB.
+    mkdir -p "$OUTPUT/lib64/apple_gptk/wine/x86_64-windows" "$OUTPUT/lib64/apple_gptk/wine/x86_64-unix"
+    for entry in "$GPTK_LIB"/*; do
+        [ -e "$entry" ] || [ -L "$entry" ] || continue
+        base=$(basename "$entry")
+        [ "$base" = "wine" ] && continue
+        ln -sfn "$entry" "$OUTPUT/lib64/apple_gptk/$base"
+    done
+    for entry in "$GPTK_LIB/wine"/*; do
+        [ -e "$entry" ] || [ -L "$entry" ] || continue
+        base=$(basename "$entry")
+        [ "$base" = "x86_64-windows" ] || [ "$base" = "x86_64-unix" ] && continue
+        ln -sfn "$entry" "$OUTPUT/lib64/apple_gptk/wine/$base"
+    done
+    for entry in "$GPTK_LIB/wine/x86_64-windows"/*; do
+        [ -e "$entry" ] || [ -L "$entry" ] || continue
+        base=$(basename "$entry")
+        ln -sfn "$entry" "$OUTPUT/lib64/apple_gptk/wine/x86_64-windows/$base"
+    done
+    if [ -d "$GPTK_LIB/wine/x86_64-unix" ]; then
+        for entry in "$GPTK_LIB/wine/x86_64-unix"/*; do
+            [ -e "$entry" ] || [ -L "$entry" ] || continue
+            base=$(basename "$entry")
+            ln -sfn "$entry" "$OUTPUT/lib64/apple_gptk/wine/x86_64-unix/$base"
+        done
+    fi
+    ln -sfn nvngx-on-metalfx.dll "$OUTPUT/lib64/apple_gptk/wine/x86_64-windows/nvngx.dll"
+    ln -sfn ../../external/libd3dshared.dylib "$OUTPUT/lib64/apple_gptk/wine/x86_64-unix/nvngx.so"
+else
+    ln -sfn "$GPTK_LIB" "$OUTPUT/lib64/apple_gptk"
+fi
 
 D3DM_VER=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' \
     "$OUTPUT/lib64/apple_gptk/external/D3DMetal.framework/Resources/Info.plist" 2>/dev/null || printf 'unknown')
 printf 'GPTK overlay ready: %s (D3DMetal %s)\n' "$OUTPUT" "$D3DM_VER"
+if [ -e "$OUTPUT/lib64/apple_gptk/wine/x86_64-windows/nvngx.dll" ] &&
+   [ -e "$OUTPUT/lib64/apple_gptk/wine/x86_64-unix/nvngx.so" ]; then
+    printf 'MetalFX 4 Wine bridge ready: nvngx.dll -> nvngx-on-metalfx.dll\n'
+fi
 printf 'CrossOver.app left unmodified: %s\n' "$CX_APP"

@@ -94,6 +94,13 @@ if [ "$FAST_START" -eq 1 ]; then
     FAST_SERVER=${FAST_SERVER:-"$STATE/fastwine-26.3/bin/wineserver"}
     export WINEMSYNC=${WINEMSYNC:-1} VICTORY_FPS_LIMIT=${VICTORY_FPS_LIMIT:-0}
 fi
+OPT_FPS_LIMIT=
+if [ "$MACOS_PERF" -eq 1 ]; then
+    OPT_FPS_LIMIT=${VICTORY_FPS_LIMIT:-}
+    case "$OPT_FPS_LIMIT" in
+        *[!0-9]*) fail 'VICTORY_FPS_LIMIT deve essere un numero intero (0 = sbloccato).' ;;
+    esac
+fi
 validate_inputs
 read_runtime
 if [ "$MEMORY_TELEMETRY" -eq 1 ]; then
@@ -162,7 +169,6 @@ printf 'Log: %s\n' "$log"
 
 # Ignore inherited profile overrides so the published settings are reproducible
 # (preserve explicit VICTORY_FPS_LIMIT only for the opt-in --macos-perf profile).
-OPT_FPS_LIMIT=${VICTORY_FPS_LIMIT:-}
 for key in ${!VICTORY_@}; do unset "$key"; done
 unset D3DM_ENABLE_METALFX
 export CX_ROOT CX_BOTTLE_PATH="$BOTTLES" WINEPREFIX="$BOTTLES/$BOTTLE"
@@ -205,9 +211,6 @@ if [ "$MACOS_PERF" -eq 1 ]; then
         export VICTORY_PRESENT_SHARP="$SHARP"
     fi
     if [ -n "$OPT_FPS_LIMIT" ]; then
-        case "$OPT_FPS_LIMIT" in
-            *[!0-9]*) fail 'VICTORY_FPS_LIMIT deve essere un numero intero (0 = sbloccato).' ;;
-        esac
         export VICTORY_FPS_LIMIT="$OPT_FPS_LIMIT"
     fi
 else

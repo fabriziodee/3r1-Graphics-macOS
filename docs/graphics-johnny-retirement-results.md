@@ -42,6 +42,6 @@ I risultati qui sotto provengono dal fork Metal nativo. Sono riferimenti per il 
 | Upload, pipeline e sincronizzazione | Il guadagno riportato per gli upload, 0,5–1 FPS, rientra nella variabilità tra prove. Encoder, converter, threading e sincronizzazione non hanno dato vantaggi o sono risultati più lenti. Pipeline asincrone e budget compute erano facoltativi. |
 | MetalFX, geometria e shader | MetalFX temporale ha prodotto timeout GPU sotto Rosetta. Il report indica che la sola interpolazione dei frame ha funzionato nel fork. La sfocatura ai bordi delle tile della profondità di campo resta aperta. |
 | Compute concorrente | `SERIAL_COMPUTE=0` appartiene al fork di base e ha prodotto una schermata bianca. Qualsiasi ricerca sul compute concorrente richiede di identificare gli accessi UAV in conflitto e verificare le dipendenze tra pass. |
-| Controllo del fork | `tools/macos/split-fence-bench.m` fa fallire `cargo xtask policy` nel fork, secondo il report. |
+| Controllo del fork | Il microbenchmark `split-fence-bench.m` fa fallire `cargo xtask policy` nel fork, secondo il report. |
 
 Gli hash `ea0972a` e `deefaeb` non sono presenti nel bundle ricevuto. La corrispondenza nella tabella si basa sul contenuto dei cambiamenti, senza equiparare le revisioni.

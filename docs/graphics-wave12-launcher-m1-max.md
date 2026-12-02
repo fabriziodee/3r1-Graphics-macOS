@@ -89,3 +89,18 @@ Al 720p sono state accettate 816 presentazioni in 79,19 s, con 5.852 draw median
 Nel worktree sperimentale, il comando corrispondente è `./Play.command --fast-start --m1-max --metalfx 0`. La verifica `--check` conferma FastWine, TAA2U a 720p, scala 50% e texture al 70%. Il controllo in Storia del launcher installato con FastWine è stato eseguito a 1080p e ha raggiunto il primo campione di free roam 59,0 s dopo Invio.
 
 Sono passati 36 test rapidi del repository e 2 test Rust della coda di rilascio. La catena di sette patch applica dal commit fissato con `git apply --check --whitespace=error`. Il ramo locale `main` è a `23e4e643f`, Recovery è rimasto fuori dalle prove e il salvataggio originale coincide con la copia congelata. Le sessioni di benchmark sono state chiuse.
+
+## Follow-up at the dock and startup retirement
+
+GA1 and GB1 used the same instrumented executable, Series S, 720p at 50% scale, TAA2U, warm cache copies, FastWine 26.3, MSync enabled and the 70% texture budget. The runtime logs confirm 160×90 probes for GA1 and 80×45 for GB1. The checks found zero estimated background offset in the four dock captures at 320×180. Background-edge correlations against the first GA1 capture were 0.947–0.962 for the other three. This checks camera alignment and leaves lighting quality unverified.
+
+| Probe grid | Dock DXGI FPS | Accepted presents | World DXGI FPS | World presents / duration |
+| --- | ---: | ---: | ---: | ---: |
+| 160×90 (GA1) | 11.49 | 48/48 in 4.177 s | 10.49 | 828 / 78.936 s |
+| 80×45 (GB1) | 9.95 | 51/51 in 5.128 s | 10.63 | 846 / 79.623 s |
+
+GB1 ran second. Its longer window gained 0.14 FPS, and its matched dock window lost 1.54 FPS. The draws per attempt also differed. The lab profile keeps the 160×90 grid. Both results count accepted DXGI presents. The 30 FPS gameplay target requires a frame budget of 33.3 ms, compared with about 95 ms per accepted present in GA1's world window.
+
+The GP1 diagnosis used `list-sync:60`. The dominant buckets in the recorded reports were lists with no labelled operations and prelude copies. The profiler inserts a fence wait per list on sampled frames, and its empty bucket also includes barriers. Its timings cannot isolate an ambient dispatch or show that the unlabelled lists are safe to remove. A follow-up should count actual barrier and copy operations and compare asynchronous submission profiles before changing their ordering.
+
+The synchronization review also found that the FIFO and ordered retirement paths treated submission zero as eligible before the full lag elapsed. Both queues now honor the startup lag, and memory telemetry uses the same eligibility rule. This is a startup lifetime fix. The A/B results above predate it.

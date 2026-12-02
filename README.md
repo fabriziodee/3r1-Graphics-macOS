@@ -1,12 +1,53 @@
 # 3r1 Graphics macOS
 
-**Experimental Apple Silicon compatibility and performance research — Graphics V5, VIctory-first, D3DMetal-first.**
+**Experimental Apple Silicon compatibility and performance research — Graphics V5 + Waves 7–12, VIctory-first, D3DMetal-first.**
 
 [Italiano](README.it.md) · [English tutorial](docs/graphics-v5-tutorial.md) · [Tutorial italiano](docs/graphics-v5-tutorial.it.md) · [Roadmap](ROADMAP.md) · [Progress](PROGRESS.md) · [CI](https://github.com/fabriziodee/3r1-Graphics-macOS/actions)
 
 ## Overview
 
 3r1 Graphics macOS (formerly Leonida-macOS) is an independent compatibility and performance research project for an authorized compatible Xbox Series copy of GTA VI through VIctory, CrossOver and D3DMetal on Apple Silicon. It is not a native macOS port or an official release. No proprietary game data, executables or keys are distributed.
+
+The Wave 12 lab recorded 10.49 accepted DXGI presents per second over 78.94 s at the dock on M1 Max, at 720p with TAA2U and the standard ambient probe grid. [Local configuration and A/B results](docs/graphics-wave12-launcher-m1-max.md).
+
+## V10.24.1 recovery on M1 Max
+
+The isolated profile booted to the dock scene. Separate CPU and Metal captures are available as summarized evidence. The 30 FPS gameplay milestone remains open. [Recovery and profiling checkpoint](docs/graphics-v10-24-1-m1-max-2026-12-02.md).
+
+## Latest local research — Graphics V10.13 (2 December 2026)
+
+- **V9.5:** visible story scene on M1 Max, 32 GB, using the original temporal path at 50% render scale.
+- **FSR 4.1.2 ARM64 INT8-SIMD:** three synthetic IPC frames validated; mean of the two warm frames 6.902 ms. Not integrated into gameplay.
+- **V10.12:** five GPU operation traces and 2,781 captured diagnostic targets; candidate temporal compute shader and color/depth/motion bindings identified.
+- **V10.13:** targeted raw resource capture proposed, awaiting compilation and runtime validation. The original upscaler remains the fallback.
+- **Performance:** a diagnostic sample reported 6.2 FPS; sustained 30 real FPS on M1 Max remains unverified. M5 Pro contributor benchmarks below are separate.
+
+[Detailed V10 research checkpoint, evidence and limitations](docs/graphics-v10-temporal-checkpoint-2026-12-02.md). These are local development milestones, not features shipped by the public setup script.
+
+## Latest progress — Waves 7–12 (2 December 2026)
+
+The opt-in experimental `--macos-perf` profile includes merged [Waves 7–8 (#36)](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/36), [Wave 9 (#38)](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/38), [Wave 10 (#39)](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/39), and [Wave 11 (#41)](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/41), plus Wave 12 open-world CPU & texture-sharpness optimizations. The standard Graphics V5 profile remains separate.
+
+| Optimization | Reported result |
+| --- | --- |
+| Wave 6 | 22.8 median FPS; 23.9 sustained cell FPS |
+| Waves 7–8 | 30.25 median FPS over 240 s; 31.8 sustained cell FPS |
+| Wave 9 | 32.95–34.1 sustained cell FPS; 39.2 peak at scale 0.4 |
+| AliasCopy operations | 78 → 0 per frame |
+| Median GPU busy time | 30.25 → 28.30 ms |
+| Metal PSO cache | 604 → 468 MB |
+| Wave 10 (stall elimination) | 41.3 settled FPS (1080p @ 0.5); cold-compile floor 1.7–2.2 → 11.2 FPS (1,142 pipelines); `let_go_idle` 55.6 → 0.0 ms; `texback` 202.7 → 2.2 ms med |
+| Wave 11 (MetalFX 4 + RCAS + 16:9) | `--sharp-30` (`1286×723 → 1080p`): 35.9 settled / 40.3 peak FPS; `--quality-4k` (`3840×2160`): 25.7 settled / 31.4 peak FPS; added `--quality-1440p` (`1280×720 → 1440p`) |
+| Wave 12 (MIP clamp + CPU prep) | Unwind-safe MIP LOD bias clamp `>= -2.0` (scale `< 0.5`), 0 placed-UAV warnings; `sync_heaps` 11.8–13.9 → 3.7–6.3 ms; dynamic-slot contention 27–53 → 0.3–0.4 ms; `--quality-1440p` +47.7% FPS / -21.7% prep, `--sharp-30` +27.6% FPS / -30.4% prep (80 s uncontended runs) |
+
+Contributor-reported benchmarks by Yomariano on M5 Pro, 64 GB, CrossOver 26.3 and D3DMetal 4.0b3 (Waves 6–10 at 1920×1080 / 0.5 scale except the 0.4 peak; Waves 11–12 across `--sharp-30`, `--quality-1440p`, and `--quality-4k` with Apple MetalFX 4 Temporal and base-only RCAS). These are not local M1 Max results or proof of complete gameplay. Wave 9 changes shader translation with dedicated fingerprints (do not assume pre-Wave-9 cache compatibility); Waves 10–12 make zero `victory-shader` or `shader_cache.rs` changes and preserve Wave 9 `-macos-perf` caches. CI and synthetic tests are not substitutes for GPU validation.
+
+### Key contributors
+
+- [Yomariano](https://github.com/yomariano): GPTK/D3DMetal overlay (#33), Rosetta/CPU/UMA optimizations (#34), descriptor caching and GPU synchronization (#36), zero-copy aliases, dynamic mesh shaders, heap synchronization, texture uploads and optional GPU profiler (#38), compile/sweep/readback stall elimination & Darwin indirect-budget fix (#39), native Apple MetalFX 4 Temporal, base-only RCAS, aspect-preserving present & presets (#41), and Wave 12 MIP bias clamping & open-world descriptor/prep optimizations. [Wave 9 report](https://github.com/fabriziodee/3r1-Graphics-macOS/issues/22#issuecomment-7322492458).
+- [Pumpinator](https://github.com/Pumpinator): CrossOver launcher fix (#29), build manifests and reproducibility (#32), M6 32 GB benchmarks, MSync, memory pressure, fence and GPU restart diagnostics. Reported an approximately 30-minute freeze-free run with MSync disabled and water/boat physics recovery through texture readback on an external runtime. [MSync test](https://github.com/fabriziodee/3r1-Graphics-macOS/issues/22#issuecomment-7301175406) · [Water test](https://github.com/fabriziodee/3r1-Graphics-macOS/issues/22#issuecomment-7312435448). His direct Metal benchmark concerns an external fork, not a feature merged here.
+
+[Experimental profiles guide](docs/graphics-v5-experimental.md) · [Performance discussion #22](https://github.com/fabriziodee/3r1-Graphics-macOS/issues/22)
 
 ## Gameplay checkpoint — 29 November 2026
 
@@ -28,7 +69,7 @@ Samples use a draw-call threshold to exclude menu and loading telemetry; they do
 
 The current `main` branch includes [PR #29](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/29), which corrects the CrossOver `--cx-app` runtime path by using the Wine `Z:` drive. It also adds a game-free mocked-Wine regression test. This is a launcher compatibility fix, not a new gameplay benchmark.
 
-For an existing clean checkout, use `git pull --ff-only` to update the launcher and documentation. Merged additions: [D3DMetal 3 compatibility (#30)](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/30), [build manifests (#32)](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/32), [GPTK overlay (#33)](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/33), [optional Rosetta/CPU/UMA patches (#34)](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/34), [runtime checkpoints (#26)](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/26) and [optional hybrid storage (#24)](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/24). Post-merge corrections reconcile backend selection and isolate the experimental build. The new options do not establish a new gameplay benchmark. [Experimental profiles guide](docs/graphics-v5-experimental.md).
+For an existing clean checkout, use `git pull --ff-only` to update the launcher and documentation. Merged additions: [D3DMetal 3 compatibility (#30)](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/30), [build manifests (#32)](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/32), [GPTK overlay (#33)](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/33), [optional Rosetta/CPU/UMA patches (#34)](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/34), [runtime checkpoints (#26)](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/26) and [optional hybrid storage (#24)](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/24). Post-merge corrections reconcile backend selection and isolate the experimental build. Subsequent contributor benchmarks are summarized above; they do not establish a new local validation. [Experimental profiles guide](docs/graphics-v5-experimental.md).
 
 ## Requirements and quick start
 

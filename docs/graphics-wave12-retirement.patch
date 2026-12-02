@@ -1,5 +1,5 @@
 diff --git a/crates/victory-gpu/src/host.rs b/crates/victory-gpu/src/host.rs
-index c21e3dc..97d7140 100644
+index 58f5987..97d7140 100644
 --- a/crates/victory-gpu/src/host.rs
 +++ b/crates/victory-gpu/src/host.rs
 @@ -67,13 +67,15 @@ unsafe impl Send for Host {}
@@ -58,7 +58,7 @@ index c21e3dc..97d7140 100644
  }
  
  /// How many submissions later than it could (the last one that may use it
-@@ -580,18 +579,12 @@ fn bury_lag() -> u64 {
+@@ -580,20 +579,12 @@ fn bury_lag() -> u64 {
      *LAG.get_or_init(|| std::env::var("VICTORY_BURY_LAG").ok().and_then(|v| v.parse().ok()).unwrap_or(64))
  }
  
@@ -67,7 +67,9 @@ index c21e3dc..97d7140 100644
 -/// those is dropped a little later than it could be.
 +/// Drops what waited for submissions up to `finished` ([`bury_lag`]).
  fn bury(finished: u64) {
--    let finished = finished.saturating_sub(bury_lag());
+-    let Some(finished) = finished.checked_sub(bury_lag()) else {
+-        return;
+-    };
 -    let done: Vec<(u64, Retired)> = {
 +    let lag = bury_lag();
 +    let done = {
@@ -83,10 +85,10 @@ index c21e3dc..97d7140 100644
  }
 diff --git a/crates/victory-gpu/src/host/retirement.rs b/crates/victory-gpu/src/host/retirement.rs
 new file mode 100644
-index 0000000..82c4106
+index 0000000..83efcb7
 --- /dev/null
 +++ b/crates/victory-gpu/src/host/retirement.rs
-@@ -0,0 +1,75 @@
+@@ -0,0 +1,87 @@
 +use std::collections::BTreeMap;
 +
 +/// Threads can sample submission counts in one order and acquire the
@@ -113,7 +115,9 @@ index 0000000..82c4106
 +
 +    /// Move ready objects out so the caller can drop them after unlocking.
 +    pub(super) fn take_ready(&mut self, finished: u64, lag: u64) -> Vec<Vec<T>> {
-+        let eligible = finished.saturating_sub(lag);
++        let Some(eligible) = finished.checked_sub(lag) else {
++            return Vec::new();
++        };
 +        self.0.extract_if(..=eligible, |_, _| true).map(|(_, objects)| objects).collect()
 +    }
 +}
@@ -149,6 +153,16 @@ index 0000000..82c4106
 +        drop(queue.take_ready(144, 64));
 +        assert_eq!(*dropped.borrow(), [2, 3, 1]);
 +        assert!(queue.take_ready(144, 64).is_empty());
++    }
++
++    #[test]
++    fn submission_zero_waits_for_the_full_startup_lag() {
++        let mut queue = RetirementQueue::new();
++        queue.push(0, "startup");
++        queue.push(1, "first");
++        assert!(queue.take_ready(63, 64).is_empty());
++        assert_eq!(queue.take_ready(64, 64), [vec!["startup"]]);
++        assert_eq!(queue.take_ready(65, 64), [vec!["first"]]);
 +    }
 +
 +    #[test]

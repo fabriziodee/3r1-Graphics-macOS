@@ -1,5 +1,19 @@
 # macOS progress
 
+## Graphics Wave 12 on M1 Max · 2 December 2026
+
+The warm-cache 720p TAA2U reference reached 10.49 accepted DXGI presents per second in the world window. The smaller probe grid reached 10.63 in that window and lost 1.54 FPS in the shorter dock comparison. The reference keeps the standard probe grid. [Configuration, sample counts and profiling limits](docs/graphics-wave12-launcher-m1-max.md).
+
+## Graphics V10.24.1 recovery and profiling · 2 December 2026
+
+The isolated recovery booted to visible dock rendering on M1 Max. The recovery log reported a 6.1 host FPS median in high-draw windows. Separate CPU and Metal captures showed substantial compute activity and partial GPU attribution. [Measurements, provenance and acceptance criteria](docs/graphics-v10-24-1-m1-max-2026-12-02.md).
+
+## Graphics V10 local research · 2 December 2026
+
+V9.5 is the local visible-world reference. V10.6/V10.11.1's experimental FFX route retained menus, audio and input but showed a black 3D scene. The separate ARM64 FSR 4.1.2 INT8-SIMD worker passed three synthetic IPC frames (mean 6.902 ms for the two warm frames). V10.12 diagnostic inventory reported five GPU operation traces and 2,781 PNG targets. Offline dependency analysis identified compute shader candidate `df11dcd012cd7382` and downstream fullscreen passes; temporal metadata and actual GPU execution order remain unverified. V10.13 targeted raw readback is proposed, not yet compiled or validated. A late diagnostic sample reported 6.2 FPS (162.2 ms/frame), not a sustained benchmark. The local 30 real FPS target remains open; contributor benchmarks and Native Metal research are separate.
+
+[Detailed checkpoint](docs/graphics-v10-temporal-checkpoint-2026-12-02.md).
+
 ## Graphics V5 on M1 Max · 29 November 2026
 
 The operator reached the boat scene locally and reported visible water, reflections and boat geometry. Graphics V5 retains the ordinary mesh-shader recovery and adds pipe-specific XOR addressing for the water height map. The two source patches, runtime baseline and sanitized results are in the [Graphics V5 checkpoint](docs/graphics-v5-checkpoint.md).

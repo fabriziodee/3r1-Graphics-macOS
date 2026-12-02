@@ -3,6 +3,7 @@
 
 import hashlib
 import os
+import shutil
 import stat
 import subprocess
 import tempfile
@@ -12,6 +13,24 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PLAY_COMMAND = REPO_ROOT / "Play.command"
 SETUP_OVERLAY = REPO_ROOT / "scripts" / "setup-gptk-overlay.sh"
+
+
+def _find_bash() -> str | None:
+    """Resolve Git for Windows' bash on Windows (not WSL's System32 stub), PATH's elsewhere."""
+    if os.name != "nt":
+        return shutil.which("bash")
+    git = shutil.which("git")
+    if git:
+        folder = os.path.dirname(os.path.realpath(git))
+        for _ in range(3):
+            folder = os.path.dirname(folder)
+            for candidate in (
+                os.path.join(folder, "bin", "bash.exe"),
+                os.path.join(folder, "usr", "bin", "bash.exe"),
+            ):
+                if os.path.isfile(candidate):
+                    return candidate
+    return None
 
 
 def _write_plist(path: Path, version: str) -> None:
@@ -87,8 +106,12 @@ def _setup_mock_env(root: Path):
 
 class TestGptkOverlay(unittest.TestCase):
     def test_bash_syntax(self) -> None:
+        bash = _find_bash()
+        if not bash:
+            self.skipTest("bash not available")
         for script in (PLAY_COMMAND, SETUP_OVERLAY):
-            res = subprocess.run(["bash", "-n", str(script)], capture_output=True, text=True, check=False)
+            rel = script.relative_to(REPO_ROOT).as_posix()
+            res = subprocess.run([bash, "-n", rel], cwd=REPO_ROOT, capture_output=True, text=True, check=False)
             self.assertEqual(res.returncode, 0, f"{script}: {res.stderr}")
 
     @unittest.skipUnless(
@@ -132,9 +155,10 @@ class TestGptkOverlay(unittest.TestCase):
             self.assertIn(f'CX_APPLEGPTK_LIBD3DSHARED_PATH="{overlay}/lib64/apple_gptk/external/libd3dshared.dylib"', cx_env)
             self.assertFalse((state / "session.lock").exists())
 
-            # 3. GRAPHICS_V5_USE_STOCK_D3DM=1 bypasses auto-detected overlay
+            # 3. GRAPHICS_V5_USE_STOCK_D3DM=1 bypasses auto-detected overlay and clears inherited CX_ENV
             env_stock = env.copy()
             env_stock["GRAPHICS_V5_USE_STOCK_D3DM"] = "1"
+            env_stock["CX_ENV"] = 'CX_ROOT="/stale/overlay"'
             res = subprocess.run(["bash", str(PLAY_COMMAND)], env=env_stock, capture_output=True, text=True, check=False)
             self.assertEqual(res.returncode, 0, f"stdout={res.stdout}\nstderr={res.stderr}")
             self.assertNotIn("(overlay)", res.stdout)
@@ -146,6 +170,53 @@ class TestGptkOverlay(unittest.TestCase):
             res = subprocess.run(["bash", str(PLAY_COMMAND), "--check"], env=env_bad, capture_output=True, text=True, check=False)
             self.assertNotEqual(res.returncode, 0)
             self.assertIn("percorso assoluto", res.stderr)
+
+    @unittest.skipUnless(
+        Path("/usr/bin/caffeinate").is_file()
+        and Path("/usr/bin/shasum").is_file()
+        and Path("/usr/libexec/PlistBuddy").is_file(),
+        "macOS tools required for end-to-end overlay test",
+    )
+    def test_setup_overlay_wires_metalfx_nvngx_bridge_without_mutating_source(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="gptk metalfx test ") as tmp:
+            root = Path(tmp)
+            parent, _, cx_root, gptk_lib, _, env = _setup_mock_env(root)
+            win_src = gptk_lib / "wine" / "x86_64-windows"
+            unix_src = gptk_lib / "wine" / "x86_64-unix"
+            win_src.mkdir(parents=True)
+            unix_src.mkdir(parents=True)
+            (win_src / "nvngx-on-metalfx.dll").write_bytes(b"metalfx-bridge")
+            (unix_src / "d3d12.so").write_bytes(b"d3d12-unix")
+            overlay = parent / "cxroot-gptk4-mfx"
+
+            res = subprocess.run(
+                ["bash", str(SETUP_OVERLAY), "--gptk-lib", str(gptk_lib), "--output", str(overlay)],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, f"stdout={res.stdout}\nstderr={res.stderr}")
+            self.assertIn("MetalFX 4 Wine bridge ready: nvngx.dll -> nvngx-on-metalfx.dll", res.stdout)
+
+            nvngx_dll = overlay / "lib64" / "apple_gptk" / "wine" / "x86_64-windows" / "nvngx.dll"
+            nvngx_so = overlay / "lib64" / "apple_gptk" / "wine" / "x86_64-unix" / "nvngx.so"
+            self.assertTrue(nvngx_dll.is_symlink())
+            self.assertTrue(nvngx_so.is_symlink())
+            self.assertEqual(os.readlink(nvngx_dll), "nvngx-on-metalfx.dll")
+            self.assertEqual(os.readlink(nvngx_so), "../../external/libd3dshared.dylib")
+            self.assertEqual(nvngx_dll.read_bytes(), b"metalfx-bridge")
+            self.assertEqual(nvngx_so.read_bytes(), b"gptk4")
+
+            # Source GPTK directory and CrossOver.app remain unmodified
+            self.assertFalse((win_src / "nvngx.dll").exists())
+            self.assertFalse((unix_src / "nvngx.so").exists())
+            self.assertEqual(
+                (cx_root / "lib64" / "apple_gptk" / "external" / "D3DMetal.framework" / "Resources" / "Info.plist")
+                .read_text(encoding="utf-8")
+                .count("3.0"),
+                1,
+            )
 
 
 if __name__ == "__main__":

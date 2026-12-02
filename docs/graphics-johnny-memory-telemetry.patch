@@ -1,7 +1,8 @@
 diff --git a/crates/victory-gpu/src/host.rs b/crates/victory-gpu/src/host.rs
+index bcfcc13..58f5987 100644
 --- a/crates/victory-gpu/src/host.rs
 +++ b/crates/victory-gpu/src/host.rs
-@@ -18,6 +18,8 @@
+@@ -18,6 +18,8 @@ use windows::Win32::System::Threading::CreateEventW;
  use windows::Win32::UI::WindowsAndMessaging::*;
  use windows::core::{Interface, PCWSTR, w};
  
@@ -10,7 +11,7 @@ diff --git a/crates/victory-gpu/src/host.rs b/crates/victory-gpu/src/host.rs
  /// Resource states without the console's own bits (compression hints from
  /// bit 25 up), which the host rejects.
  pub(crate) fn pc_state(state: u32) -> u32 {
-@@ -439,6 +441,60 @@
+@@ -454,6 +456,60 @@ fn sweep() {
      crate::resource::let_go_idle();
  }
  
@@ -71,7 +72,18 @@ diff --git a/crates/victory-gpu/src/host.rs b/crates/victory-gpu/src/host.rs
  /// The number of the newest submission begun, and of the newest of which all
  /// before it have finished too.
  pub(crate) fn submissions() -> (u64, u64) {
-@@ -5418,6 +5474,7 @@
+@@ -528,7 +584,9 @@ fn bury_lag() -> u64 {
+ /// numbers come in order, but for threads that overtake each other: one of
+ /// those is dropped a little later than it could be.
+ fn bury(finished: u64) {
+-    let finished = finished.saturating_sub(bury_lag());
++    let Some(finished) = finished.checked_sub(bury_lag()) else {
++        return;
++    };
+     let done: Vec<(u64, Retired)> = {
+         let mut retired = RETIRED.lock().unwrap_or_else(|e| e.into_inner());
+         let n = retired.iter().take_while(|(at, _)| *at <= finished).count();
+@@ -5846,6 +5904,7 @@ impl Host {
          crate::copystat::submission_begins();
          // One submission at a time from preparation to copy-back: snapshots
          // and the ranges shaders write are per host copy, not per submission.
@@ -81,9 +93,10 @@ diff --git a/crates/victory-gpu/src/host.rs b/crates/victory-gpu/src/host.rs
          let was_working = working(true);
 diff --git a/crates/victory-gpu/src/host/memory_telemetry.rs b/crates/victory-gpu/src/host/memory_telemetry.rs
 new file mode 100644
+index 0000000..14ae2d0
 --- /dev/null
 +++ b/crates/victory-gpu/src/host/memory_telemetry.rs
-@@ -0,0 +1,74 @@
+@@ -0,0 +1,84 @@
 +use std::sync::atomic::{AtomicU64, Ordering};
 +
 +const INTERVAL_MS: u64 = 5_000;
@@ -104,11 +117,11 @@ new file mode 100644
 +
 +impl QueueSample {
 +    pub(super) fn from_groups(groups: impl Iterator<Item = (u64, usize)>, finished: u64, lag: u64) -> Self {
-+        let eligible_through = finished.saturating_sub(lag);
++        let eligible_through = finished.checked_sub(lag);
 +        let mut sample = Self::default();
 +        for (target, count) in groups {
 +            sample.pending += count;
-+            if target <= eligible_through {
++            if eligible_through.is_some_and(|through| target <= through) {
 +                sample.eligible += count;
 +            }
 +            sample.oldest_target = Some(sample.oldest_target.map_or(target, |oldest| oldest.min(target)));
@@ -145,6 +158,16 @@ new file mode 100644
 +        assert_eq!(fifo, sorted);
 +        assert_eq!(fifo, QueueSample { pending: 3, eligible: 2, oldest_target: Some(20) });
 +        assert_eq!(fifo.oldest_age(84), Some(64));
++    }
++
++    #[test]
++    fn submission_zero_is_eligible_only_after_the_lag() {
++        let groups = [(0, 1), (1, 2)];
++        let startup = QueueSample::from_groups(groups.into_iter(), 63, 64);
++        assert_eq!(startup.pending, 3);
++        assert_eq!(startup.eligible, 0);
++        let ready = QueueSample::from_groups(groups.into_iter(), 64, 64);
++        assert_eq!(ready.eligible, 1);
 +    }
 +
 +    #[test]

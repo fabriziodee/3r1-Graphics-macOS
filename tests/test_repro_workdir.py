@@ -17,7 +17,7 @@ SCRIPT = os.path.join(ROOT, "scripts", "graphics-v5-repro-check.sh")
 BASH = shutil.which("bash")
 
 
-@unittest.skipUnless(BASH, "bash is needed")
+@unittest.skipUnless(os.name == "posix" and BASH, "POSIX and bash are needed")
 class WorkDir(unittest.TestCase):
     def setUp(self):
         self.tmp = os.path.realpath(tempfile.mkdtemp())
@@ -238,7 +238,7 @@ class WorkDir(unittest.TestCase):
         self.assertIn("symbolic link", out)
 
 
-@unittest.skipUnless(BASH, "bash is needed")
+@unittest.skipUnless(os.name == "posix" and BASH and shutil.which("shasum"), "POSIX, bash and shasum are needed")
 class RustflagsRecord(unittest.TestCase):
     def record(self, value):
         code = 'source "$1/scripts/graphics-v5-common.sh"; rustflags_record "$2"'

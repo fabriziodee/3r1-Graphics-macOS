@@ -89,12 +89,13 @@ else
     build=$(mktemp -d "$STATE/build.XXXXXXXX")
     printf 'Build e log: %s\n' "$build"
     git -C "$build" init --quiet
-    git -C "$build" fetch --quiet --depth=1 -- "$SOURCE_REPO" "$PIN"
+    git -C "$build" fetch --quiet --depth=1 -- "$SOURCE_REPO" "$PIN" ||
+        fail "Impossibile recuperare la revisione VIctory $PIN. Indica un checkout locale che la contiene con --source-repo."
     git -C "$build" checkout --quiet --detach "$PIN"
     # Apply in order: later patches may depend on earlier changes.
     for patch in $PATCHES; do
-        git -C "$build" apply --check "$ROOT/$patch"
-        git -C "$build" apply "$ROOT/$patch"
+        git -C "$build" apply --check --whitespace=error "$ROOT/$patch"
+        git -C "$build" apply --whitespace=error "$ROOT/$patch"
     done
     if [ "${OFFLINE[0]:-}" = --offline ]; then
         rustup target list --installed --toolchain 1.98.1 | grep -qx x86_64-pc-windows-gnu ||

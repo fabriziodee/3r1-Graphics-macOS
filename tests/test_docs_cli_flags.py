@@ -20,8 +20,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FLAG = re.compile(r"(?<![\w-])(--[a-z][\w-]*)")
 SOURCE_SUFFIXES = (".py", ".ps1", ".cpp", ".cc", ".c", ".h", ".hpp", ".cmake", ".txt", ".cs", ".cjs", ".js", ".html",
                    ".bat", ".sh", ".command", ".yml", ".yaml", ".csproj")
-# Flags of other programs the docs quote: gh (AGENTS.md), pip (docs/shader_validation.md), argparse itself.
-FOREIGN = {"--search", "--state", "--index-url", "--help"}
+# Flags of other programs the docs quote: gh (AGENTS.md), git (README.md, README.it.md), pip (docs/shader_validation.md), argparse itself.
+FOREIGN = {"--search", "--state", "--index-url", "--help", "--ff-only"}
 # Wine configure options quoted by the bilingual Graphics V5 guides only.
 WINE_CONFIGURE_FLAGS = {"--enable-archs", "--without-freetype", "--without-gnutls", "--without-x", "--without-vulkan"}
 WINE_GUIDES = {"docs/graphics-v5-tutorial.md", "docs/graphics-v5-tutorial.it.md"}
