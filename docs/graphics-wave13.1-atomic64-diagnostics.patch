@@ -1,0 +1,17 @@
+--- a/crates/victory-shader/src/emit/lower.rs
++++ b/crates/victory-shader/src/emit/lower.rs
+@@ -14507,6 +14507,14 @@
+                 (false, 3) | (true, 15) => true,
+                 _ => return Err("an image atomic data mask"),
+             };
++            // Wave 13.1: identify wide image atomics before lowering.
++            if wide {
++                eprintln!(
++                    "3r1_ATOMIC64 op={} glc={} ordered={} compare={} coords={}",
++                    op, cache.glc, ordered, compare, coords
++                );
++            }
++
+             let iu = self.s.m.undef(self.s.t.i32);
+             let mut cs = vec![iu; 3];
+             for (k, slot) in cs.iter_mut().enumerate().take(coords) {

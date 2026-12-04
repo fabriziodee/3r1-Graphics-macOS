@@ -1,4 +1,4 @@
-# Contributing to Leonida-macOS
+# Contributing to 3r1 Graphics macOS
 
 Open a macOS issue to coordinate before starting a substantial change. Include the commit, Apple Silicon chip, macOS version, graphics backend, Wine version when relevant, and the command you used. Submit focused pull requests with a synthetic test or documented verification steps. Identify any AI assistance when reporting testing or submitting changes. Share sanitized output only.
 
@@ -7,6 +7,18 @@ Per contribuire, apri una issue macOS e indica commit, chip, versione macOS, bac
 ## Evidence and supply-chain policy (24 November 2026)
 
 Use original synthetic fixtures and publicly documented APIs for interoperability research. Do not use, distribute, link to, or request leaked game packages or executables, keys, or protection workarounds. Do not execute untrusted binaries advertised on social media. A video or FPS overlay is not a reproducible test: provide the exact commit, host configuration, sanitized results and independent reference. Verify licenses and provenance for any community patch, and retain attribution. See the [external evidence review](docs/external-project-status-2026-11-24.md).
+
+## Optional community mirror — Radicle (4 December 2026)
+
+GitHub remains the canonical source for development, contributions, official releases, and verified performance results. Contributors comparing macOS performance-wave revisions may optionally use the independently maintained [Radicle community mirror](https://radicle.network/nodes/iris.radicle.network/rad:zNZxdHCJeuEiVeDQS5zmeqQ6AC3P), proposed by @cnocnalog in [issue #45](https://github.com/fabriziodee/3r1-Graphics-macOS/issues/45).
+
+This listing is approved as a community resource, not as an official release channel or a certification of its contents. The mirror's current contents, synchronization and complete branch/tag coverage have not been independently verified by the maintainers. Radicle is not required for building, testing or running the project.
+
+- For reproducible comparisons, record the full commit hash with `git rev-parse HEAD` in each local checkout, compare against the corresponding canonical GitHub ref, and report the exact revision and host configuration. A match for one commit does not validate all mirrored refs.
+- Review provenance, license notices and source differences before using external changes. Do not execute untrusted binaries or use unauthorized game data, executables, keys or other proprietary game content.
+- Submit changes intended for official releases through the canonical GitHub contribution process. Report mirror discrepancies in issue #45.
+
+Per i contributori italiani: il mirror è facoltativo, indipendente e non certificato; GitHub rimane la fonte ufficiale. Verificate gli hash dei commit prima di confrontare le prestazioni e rispettate le regole sulle licenze e sui dati di gioco.
 
 ## Upstream contribution guide
 

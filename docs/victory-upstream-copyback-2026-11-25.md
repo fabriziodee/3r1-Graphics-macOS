@@ -13,7 +13,7 @@
 
 ## What has been implemented
 
-New `scripts/stage_victory_gpu_copyback.py` stages the above two *actual upstream commits* in chronological order into a fresh, independent local Git clone. It does not copy or edit the existing CrossOver bottle, patched VIctory working tree, local caches, or known-good executable. It checks SHA identity, commit ancestry, storage, and destination safety, attempts sequential `cherry-pick -x` (preserves the original author), and **fails explicitly on conflicts**, aborting the partial cherry-pick in the disposable copy. A JSON provenance report is written only after both changes stage successfully.
+New `scripts/stage_victory_gpu_copyback.py` stages the above two *actual upstream commits* in chronological order into a fresh, independent local Git clone. It does not copy or edit the existing CrossOver bottle, patched VIctory working tree, local caches, or known-good executable. It checks SHA identity, commit ancestry, storage, and destination safety, attempts sequential `cherry-pick -x` (preserves the original author), and **fails explicitly on conflicts**, aborting the failing cherry-pick in the disposable copy. A previous successful cherry-pick remains in that copy; staging is not transactional across both commits. A JSON provenance report is written only after both changes stage successfully.
 
 With a local Git checkout containing a known-good VIctory source and an existing separate output parent:
 

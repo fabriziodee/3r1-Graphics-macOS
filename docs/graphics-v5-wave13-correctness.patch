@@ -1,0 +1,382 @@
+diff --git a/crates/victory-gpu/src/descriptor/host.rs b/crates/victory-gpu/src/descriptor/host.rs
+--- a/crates/victory-gpu/src/descriptor/host.rs
++++ b/crates/victory-gpu/src/descriptor/host.rs
+@@ -2249,6 +2249,16 @@
+         );
+         queue.ExecuteCommandLists(&[Some(cmd_list)]);
+-        queue.Signal(&fence, 1).ok()?;
+-        crate::mac::wait_fence(&fence, 1, event.0);
++        // Submission owns the staging buffer, allocator and destination until
++        // completion. Never unwind their owners on an unconfirmed copy.
++        let completed = fence.GetCompletedValue();
++        let ok = queue.Signal(&fence, 1).is_ok()
++            && completed != u64::MAX
++            && fence.SetEventOnCompletion(1, event.0).is_ok()
++            && windows::Win32::System::Threading::WaitForSingleObject(event.0, 30_000).0 == 0;
++        let done = fence.GetCompletedValue();
++        if !ok || done == u64::MAX || done < 1 {
++            tracing::error!("Wave 13: texture upload completion unconfirmed; stopping before resource release");
++            std::process::abort();
++        }
+         Some(made)
+     }
+diff --git a/crates/victory-gpu/src/host.rs b/crates/victory-gpu/src/host.rs
+--- a/crates/victory-gpu/src/host.rs
++++ b/crates/victory-gpu/src/host.rs
+@@ -10082,57 +10082,34 @@
+ }
+ 
+-/// Cached 2-slot shader-visible descriptor heap ring for [`record_present_scale`]
+-/// and [`record_present_composite`], avoiding `CreateDescriptorHeap` + destroy
+-/// on every present.
+-struct PresentScaleHeap {
+-    heap: ID3D12DescriptorHeap,
+-    cpu: D3D12_CPU_DESCRIPTOR_HANDLE,
+-    gpu: D3D12_GPU_DESCRIPTOR_HANDLE,
+-    step: usize,
+-}
+-
+-// SAFETY: D3D12 descriptor heaps are free-threaded; slots rotate over 8 presents
+-// (well beyond max frames in flight).
+-unsafe impl Send for PresentScaleHeap {}
+-
+-fn present_scale_heap(
+-    host: &Host,
+-) -> Option<(
+-    ID3D12DescriptorHeap,
+-    D3D12_CPU_DESCRIPTOR_HANDLE,
+-    D3D12_GPU_DESCRIPTOR_HANDLE,
+-    usize,
+-)> {
+-    const RING: usize = 8;
+-    static HEAPS: Mutex<(Vec<PresentScaleHeap>, usize)> = Mutex::new((Vec::new(), 0));
+-    let mut ring = HEAPS.lock().unwrap_or_else(|e| e.into_inner());
+-    if ring.0.len() < RING {
+-        // SAFETY: plain heap creation and start-handle queries.
+-        let entry = unsafe {
+-            let heap: ID3D12DescriptorHeap = host
+-                .device
+-                .CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
+-                    Type: D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
+-                    NumDescriptors: 2,
+-                    Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
+-                    ..Default::default()
+-                })
+-                .ok()?;
+-            let cpu = heap.GetCPUDescriptorHandleForHeapStart();
+-            let gpu = heap.GetGPUDescriptorHandleForHeapStart();
+-            let step = host
+-                .device
+-                .GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV)
+-                as usize;
+-            PresentScaleHeap { heap, cpu, gpu, step }
+-        };
+-        let out = (entry.heap.clone(), entry.cpu, entry.gpu, entry.step);
+-        ring.0.push(entry);
+-        return Some(out);
+-    }
+-    let idx = ring.1 % RING;
+-    ring.1 = ring.1.wrapping_add(1);
+-    let entry = &ring.0[idx];
+-    Some((entry.heap.clone(), entry.cpu, entry.gpu, entry.step))
++/// A private shader-visible heap per recording. The caller retains the heap
++/// with its command list until completion. Do not recycle live descriptors
++/// based on a frame-count heuristic; a fence-owned pool can follow later.
++fn present_scale_heap(
++    host: &Host,
++) -> Option<(
++    ID3D12DescriptorHeap,
++    D3D12_CPU_DESCRIPTOR_HANDLE,
++    D3D12_GPU_DESCRIPTOR_HANDLE,
++    usize,
++)> {
++    // SAFETY: plain heap creation and start-handle queries.
++    unsafe {
++        let heap: ID3D12DescriptorHeap = host
++            .device
++            .CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
++                Type: D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
++                NumDescriptors: 2,
++                Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
++                ..Default::default()
++            })
++            .ok()?;
++        let cpu = heap.GetCPUDescriptorHandleForHeapStart();
++        let gpu = heap.GetGPUDescriptorHandleForHeapStart();
++        let step = host
++            .device
++            .GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV)
++            as usize;
++        Some((heap, cpu, gpu, step))
++    }
+ }
+ 
+@@ -10208,2 +10185,2 @@
+-/// says. Reuses a small ring of 2-slot descriptor heaps kept alive by each list.
++/// says. Uses a private 2-slot descriptor heap retained by each list.
+ #[allow(clippy::too_many_arguments)]
+@@ -10224,4 +10201,4 @@
+     let (heap, cpu, gpu, _) = present_scale_heap(host)?;
+     let list = &copy.list;
+-    // SAFETY: plain view creation and recording on live textures and cached heap.
++    // SAFETY: plain view creation and recording on live textures and private heap.
+     unsafe {
+@@ -10278,5 +10255,5 @@
+     let (heap, cpu, gpu, step) = present_scale_heap(host)?;
+     let list = &copy.list;
+-    // SAFETY: plain 2-SRV creation and recording on live textures and cached heap.
++    // SAFETY: plain 2-SRV creation and recording on live textures and private heap.
+     unsafe {
+         let base_view = present_srv_desc(format);
+diff --git a/crates/victory-gpu/src/machalias.rs b/crates/victory-gpu/src/machalias.rs
+--- a/crates/victory-gpu/src/machalias.rs
++++ b/crates/victory-gpu/src/machalias.rs
+@@ -510,5 +510,4 @@
+ static TILE_SIGNALED: AtomicU64 = AtomicU64::new(0);
+ static TILE_WAITED: AtomicU64 = AtomicU64::new(0);
+-static PRIMARY_QUEUE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+ static SYNC_EVENT: Mutex<Option<SyncEvent>> = Mutex::new(None);
+ static TILE_RETIRED: Mutex<RetiredTiles> = Mutex::new(RetiredTiles {
+@@ -565,5 +564,5 @@
+     {
+         // SAFETY: free-threaded fence query.
+-        let completed = unsafe { fence.0.GetCompletedValue() };
++        let completed = checked_tile_completion(&fence.0);
+         r.fenced.retain(|(fv, _)| *fv > completed);
+     }
+@@ -581,98 +580,102 @@
+ 
+-/// Flushes a single deferred `Signal` on the tile queue if any `UpdateTileMappings`
+-/// were submitted since the last signal (`TILE_DIRTY_GEN > TILE_SIGNALED_GEN`),
+-/// and drains any retired reserved buffers whose fence value has completed.
+-fn flush_tile_signal() -> u64 {
+-    let dirty = TILE_DIRTY_GEN.load(Ordering::Acquire);
+-    if dirty == 0 {
+-        return 0;
+-    }
+-    if dirty > TILE_SIGNALED_GEN.load(Ordering::Acquire) {
+-        let mut tq = TILE_QUEUE.lock().unwrap_or_else(|e| e.into_inner());
+-        let now_dirty = TILE_DIRTY_GEN.load(Ordering::Acquire);
+-        if now_dirty > TILE_SIGNALED_GEN.load(Ordering::Acquire)
+-            && let Some(q) = tq.as_mut()
+-        {
+-            q.value += 1;
+-            let val = q.value;
+-            // SAFETY: our queue and fence; all UpdateTileMappings up to `now_dirty`
+-            // were submitted while holding `TILE_QUEUE`.
+-            if unsafe { q.queue.Signal(&q.fence, val) }.is_ok() {
+-                TILE_SIGNALED.store(val, Ordering::Release);
+-                TILE_SIGNALED_GEN.store(now_dirty, Ordering::Release);
+-            }
+-        }
+-    }
+-    drain_retired_tiles();
+-    TILE_SIGNALED.load(Ordering::Acquire)
+-}
+-
+-/// Ensures every `UpdateTileMappings` published before this call is visible to
+-/// `queue` before its next `ExecuteCommandLists`. Lock-free fast path when no
+-/// new tile mappings were enqueued since the last sync.
+-pub(crate) fn sync_queue(queue: &ID3D12CommandQueue) {
+-    if tile_sync_mode() == TileSync::Eager {
+-        return;
+-    }
+-    let need = flush_tile_signal();
+-    if need == 0 {
+-        return;
+-    }
+-    let Some(fence) = TILE_FENCE.get() else {
+-        return;
+-    };
+-    match tile_sync_mode() {
+-        TileSync::Eager => {}
+-        TileSync::Gpu => {
+-            let qptr = windows::core::Interface::as_raw(queue) as usize;
+-            let primary = PRIMARY_QUEUE.load(Ordering::Relaxed);
+-            if qptr == primary && need <= TILE_WAITED.load(Ordering::Acquire) {
+-                return;
+-            }
+-            // SAFETY: free-threaded fence query.
+-            if unsafe { fence.0.GetCompletedValue() } >= need {
+-                if primary == 0 {
+-                    let _ = PRIMARY_QUEUE.compare_exchange(0, qptr, Ordering::Relaxed, Ordering::Relaxed);
+-                }
+-                if PRIMARY_QUEUE.load(Ordering::Relaxed) == qptr {
+-                    TILE_WAITED.fetch_max(need, Ordering::Release);
+-                }
+-                return;
+-            }
+-            // SAFETY: live queue and fence.
+-            let _ = unsafe { queue.Wait(&fence.0, need) };
+-            if primary == 0 {
+-                let _ = PRIMARY_QUEUE.compare_exchange(0, qptr, Ordering::Relaxed, Ordering::Relaxed);
+-            }
+-            if PRIMARY_QUEUE.load(Ordering::Relaxed) == qptr {
+-                TILE_WAITED.fetch_max(need, Ordering::Release);
+-            }
+-        }
+-        TileSync::Submit => {
+-            if need <= TILE_WAITED.load(Ordering::Acquire) {
+-                return;
+-            }
+-            wait_tiles_to(&fence.0, need);
+-        }
+-    }
+-}
+-
+-fn wait_tiles_to(fence: &ID3D12Fence, need: u64) {
+-    // SAFETY: free-threaded fence query.
+-    if unsafe { fence.GetCompletedValue() } >= need {
+-        TILE_WAITED.fetch_max(need, Ordering::Release);
+-        return;
+-    }
+-    let mut ev = SYNC_EVENT.lock().unwrap_or_else(|e| e.into_inner());
+-    if ev.is_none() {
+-        // SAFETY: plain event creation.
+-        if let Ok(h) = unsafe { windows::Win32::System::Threading::CreateEventW(None, false, false, None) } {
+-            *ev = Some(SyncEvent(h));
+-        }
+-    }
+-    if let Some(h) = ev.as_ref() {
+-        crate::mac::wait_fence(fence, need, h.0);
+-        TILE_WAITED.fetch_max(need, Ordering::Release);
+-    }
++// A failed queue operation or device removal leaves alias visibility unknown.
++// Abort rather than submit commands or unwind resources still owned by the GPU.
++fn tile_sync_failed(reason: &str) -> ! {
++    tracing::error!(reason = %reason, "Wave 13: tile synchronization failed");
++    std::process::abort();
++}
++
++fn checked_tile_completion(fence: &ID3D12Fence) -> u64 {
++    // SAFETY: free-threaded fence query.
++    let completed = unsafe { fence.GetCompletedValue() };
++    if completed == u64::MAX {
++        tile_sync_failed("tile fence reports device removal");
++    }
++    completed
++}
++
++/// Flushes a single deferred `Signal` on the tile queue if any `UpdateTileMappings`
++/// were submitted since the last signal (`TILE_DIRTY_GEN > TILE_SIGNALED_GEN`),
++/// and drains any retired reserved buffers whose fence value has completed.
++fn flush_tile_signal() -> u64 {
++    let dirty = TILE_DIRTY_GEN.load(Ordering::Acquire);
++    if dirty == 0 {
++        return 0;
++    }
++    if dirty > TILE_SIGNALED_GEN.load(Ordering::Acquire) {
++        let mut tq = TILE_QUEUE.lock().unwrap_or_else(|e| e.into_inner());
++        let now_dirty = TILE_DIRTY_GEN.load(Ordering::Acquire);
++        if now_dirty > TILE_SIGNALED_GEN.load(Ordering::Acquire) {
++            let Some(q) = tq.as_mut() else {
++                tile_sync_failed("missing tile queue with pending mappings");
++            };
++            q.value += 1;
++            let val = q.value;
++            // SAFETY: our queue and fence; all UpdateTileMappings up to `now_dirty`
++            // were submitted while holding `TILE_QUEUE`.
++            if unsafe { q.queue.Signal(&q.fence, val) }.is_err() {
++                tile_sync_failed("deferred tile Signal failed");
++            }
++            TILE_SIGNALED.store(val, Ordering::Release);
++            TILE_SIGNALED_GEN.store(now_dirty, Ordering::Release);
++        }
++    }
++    drain_retired_tiles();
++    TILE_SIGNALED.load(Ordering::Acquire)
++}
++
++/// Ensures every `UpdateTileMappings` published before this call is visible to
++/// `queue` before its next `ExecuteCommandLists`. Lock-free fast path when no
++/// new tile mappings were enqueued since the last sync.
++pub(crate) fn sync_queue(queue: &ID3D12CommandQueue) {
++    if tile_sync_mode() == TileSync::Eager {
++        return;
++    }
++    let need = flush_tile_signal();
++    if need == 0 {
++        return;
++    }
++    let Some(fence) = TILE_FENCE.get() else {
++        tile_sync_failed("missing tile fence");
++    };
++    match tile_sync_mode() {
++        TileSync::Eager => {}
++        TileSync::Gpu => {
++            // Queue identity/address is not a completion proof. Check the
++            // actual fence and enqueue a dependency whenever still pending.
++            if checked_tile_completion(&fence.0) < need {
++                // SAFETY: live queue and fence.
++                if unsafe { queue.Wait(&fence.0, need) }.is_err() {
++                    tile_sync_failed("tile queue Wait failed");
++                }
++            }
++        }
++        TileSync::Submit => {
++            wait_tiles_to(&fence.0, need);
++        }
++    }
++}
++
++fn wait_tiles_to(fence: &ID3D12Fence, need: u64) {
++    if checked_tile_completion(fence) < need {
++        let mut ev = SYNC_EVENT.lock().unwrap_or_else(|e| e.into_inner());
++        if ev.is_none() {
++            // SAFETY: plain event creation.
++            match unsafe { windows::Win32::System::Threading::CreateEventW(None, false, false, None) } {
++                Ok(h) => *ev = Some(SyncEvent(h)),
++                Err(_) => tile_sync_failed("tile wait event creation failed"),
++            }
++        }
++        let h = ev.as_ref().expect("tile wait event");
++        // SAFETY: live fence and serialized event.
++        let ok = unsafe {
++            fence.SetEventOnCompletion(need, h.0).is_ok()
++                && windows::Win32::System::Threading::WaitForSingleObject(h.0, 30_000).0 == 0
++        };
++        if !ok || checked_tile_completion(fence) < need {
++            tile_sync_failed("CPU tile fence wait unconfirmed");
++        }
++    }
++    TILE_WAITED.fetch_max(need, Ordering::Release);
+ }
+ 
+@@ -827,22 +830,19 @@
+         let signalled = unsafe { q.queue.Signal(&q.fence, val).is_ok() };
+         if !signalled {
+-            drop(tq);
+-            tracing::warn!("a tile mapping signal failed: that buffer is copied");
+-            return turned_down();
+-        }
+-        // SAFETY: our fence and event.
+-        let waited = unsafe {
+-            q.fence.SetEventOnCompletion(val, q.event).is_ok()
+-                && windows::Win32::System::Threading::WaitForSingleObject(q.event, 5_000).0 == 0
+-        };
+-        let dirty_gen = TILE_DIRTY_GEN.fetch_add(1, Ordering::AcqRel) + 1;
+-        TILE_SIGNALED.store(val, Ordering::Release);
+-        TILE_SIGNALED_GEN.fetch_max(dirty_gen, Ordering::Release);
+-        TILE_WAITED.fetch_max(val, Ordering::Release);
+-        drop(tq);
+-        if !waited {
+-            tracing::warn!("a tile mapping did not finish in 5 s: that buffer is copied");
+-            return turned_down();
+-        }
++            tile_sync_failed("eager tile Signal failed");
++        }
++        // SAFETY: our fence and event.
++        let waited = unsafe {
++            q.fence.SetEventOnCompletion(val, q.event).is_ok()
++                && windows::Win32::System::Threading::WaitForSingleObject(q.event, 5_000).0 == 0
++        };
++        if !waited || checked_tile_completion(&q.fence) < val {
++            tile_sync_failed("eager tile fence wait unconfirmed");
++        }
++        let dirty_gen = TILE_DIRTY_GEN.fetch_add(1, Ordering::AcqRel) + 1;
++        TILE_SIGNALED.store(val, Ordering::Release);
++        TILE_SIGNALED_GEN.fetch_max(dirty_gen, Ordering::Release);
++        TILE_WAITED.fetch_max(val, Ordering::Release);
++        drop(tq);
+     } else {
+         // Defer `q.queue.Signal` to `sync_queue()` (cuts ~21k per-buffer Signals

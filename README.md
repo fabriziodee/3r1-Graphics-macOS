@@ -1,133 +1,181 @@
-# Leonida-macOS
+<h1 align="center">3r1 MetalBridge</h1>
 
-**3r1’s experimental Apple Silicon compatibility branch of Leonida.** The focus is macOS GPU validation with Vulkan through MoltenVK, plus Wine-based testing of Leonida’s Windows runtime.
+<p align="center"><strong>Graphics compatibility and performance engineering on Apple Silicon</strong><br>
+Apple Silicon · CrossOver · D3DMetal</p>
 
-[Italiano](#italiano) · [Contributing](CONTRIBUTING.md) · [Roadmap](ROADMAP.md) · [Upstream README](README.upstream.md)
+<p align="center">
+  <a href="#requirements-and-quick-start"><img src="https://img.shields.io/badge/Platform-Apple%20Silicon-374151?style=flat-square" alt="Platform: Apple Silicon"></a>
+  <a href="docs/graphics-wave14.md"><img src="https://img.shields.io/badge/Experimental-Wave%2014.1-2563eb?style=flat-square" alt="Experimental profile: Wave 14.1"></a>
+  <a href="ROADMAP.md"><img src="https://img.shields.io/badge/Status-Experimental-b45309?style=flat-square" alt="Status: Experimental"></a>
+</p>
+<p align="center">
+<a href="https://github.com/fabriziodee/3r1-MetalBridge/actions/workflows/ci.yml"><img src="https://github.com/fabriziodee/3r1-MetalBridge/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a> <a href="https://github.com/fabriziodee/3r1-MetalBridge/actions/workflows/no-game-data.yml"><img src="https://github.com/fabriziodee/3r1-MetalBridge/actions/workflows/no-game-data.yml/badge.svg?branch=main" alt="No Game Data"></a> <a href="https://github.com/fabriziodee/3r1-MetalBridge/stargazers"><img src="https://img.shields.io/github/stars/fabriziodee/3r1-MetalBridge?style=flat-square&color=64748b" alt="GitHub stars"></a>
+</p>
 
-## Status
+<p align="center"><a href="README.it.md">Italiano</a> · <a href="docs/graphics-v5-tutorial.md">English guide</a> · <a href="docs/graphics-v5-tutorial.it.md">Guida IT</a> · <a href="PROGRESS.md">Progress</a> · <a href="ROADMAP.md">Roadmap</a> · <a href="https://github.com/fabriziodee/3r1-MetalBridge/actions">CI</a></p>
+<p align="center">Companion project: <a href="https://github.com/fabriziodee/3r1-Native-Metal">Native Metal</a> · <a href="SECURITY.md">Security</a></p>
 
-*Updated 25 November 2026 (morning source and CI review).*
+> [!IMPORTANT]
+> **Anti-piracy policy.** This project is dedicated to lawful interoperability and graphics engineering research.
+>
+> We do not support piracy. No game files, executables, extracted assets, keys or unauthorized downloads will ever be distributed here. Users must provide their own legally obtained and authorized copy.
+>
+> See our [Security Policy](SECURITY.md).
 
-**Independent GDK/LibHttpClient synthetic asynchronous HTTP loopback: reported PASS** on Apple Silicon/CrossOver (HTTP 200, request and response checks, exit 42). See [SDK audit](docs/sdk-dependency-audit.md). This does not establish console ABI compatibility or runtime integration.
+## Overview
 
-### Independent Apple Silicon reproduction
+3r1 MetalBridge is an independent compatibility and performance research project for an authorized compatible Xbox Series copy of GTA VI on Apple Silicon, using a pinned upstream runtime with CrossOver and D3DMetal (see architecture and credits below). It is not a native macOS port or an official release. No proprietary game data, executables or keys are distributed.
 
-The [M4 Max contributor report](https://github.com/fabriziodee/Leonida-macOS/issues/1#issuecomment-7142660029) reproduces part of the synthetic VIctory baseline on a second Apple Silicon generation.
+## Public update — 4 December 2026
 
-| Synthetic check | M1 Max (32 GB) | M4 Max (128 GB, 40 GPU cores) |
-| --- | --- | --- |
-| AVX2 and D3D12 device | Reported PASS | Reported PASS |
-| Shader Model 6.6 | Reported | Reported |
-| RGBA8 clear/readback | 16/16 pixels | 16/16 pixels |
-| Synthetic entry / expected exit | 42 | 42 |
-| Patched texture upload/readback | 64/64 bytes | 64/64 bytes |
-| f32/f16 shader hardware execution | Reported PASS | Reported PASS: 25 f32 + 16 f16 cases; WARP unavailable |
+[PR #43](https://github.com/fabriziodee/3r1-MetalBridge/pull/43) by Yomariano is merged. It adds opt-in runtime texture and RAGE 9 MUV material overrides under the isolated performance profile, plus a procedural skin example. The contributor reports 16/16 Rust and 11/11 Python skin tests and live M5 Pro validation; no new FPS benchmark is claimed. The default Graphics V5 path is unchanged. See [experimental profiles](docs/graphics-v5-experimental.md).
 
-The M4 Max report used macOS 27.2.1, CrossOver 26.3 and D3DMetal 3.0. The M1 Max baseline used macOS 27.3 and CrossOver 26.3. These are reported hardware tests, not hosted CI or game boot results. The [updated smoke-test guide](docs/victory-macos.md#independent-m4-max-reproduction--24-november-2026) fixes the Bash/Zsh example. The [instrumented follow-up](https://github.com/fabriziodee/Leonida-macOS/issues/1#issuecomment-7144872577) confirms hardware execution; the revised smoke script requires positive markers and permits optional WARP skips. Combined-script rerun pending. Thanks to [edmondja](https://github.com/edmondja) for the reproduction and feedback. The 5/8 checklist and graphics totals remain unchanged.
+[Wave 13 / PR #44](https://github.com/fabriziodee/3r1-MetalBridge/pull/44) was merged into `main` on 4 December. It adds an isolated opt-in profile for GPU synchronization, descriptor lifetime and upload completion correctness. Wave 14.1 is also present in `main` as an experimental profile, with texture scheduling and budget guards, optional adaptive streaming and alias notifications, fence error handling, and pipeline collection/prewarm. Physical GPU correctness, stability and performance gains remain unverified. See the [Wave 14.1 guide](docs/graphics-wave14.md).
 
-**Upstream and CI:** PRs #13 and #14 are merged; [main CI](https://github.com/fabriziodee/Leonida-macOS/actions/runs/45516558755) and [No Game Data](https://github.com/fabriziodee/Leonida-macOS/actions/runs/45516558768) passed at `ea1ce88`. Earlier Runtime was cancelled; integrated scene hardware execution remains pending. VIctory reports incomplete Windows world rendering, not playable or verified on our Mac. See the [25 November evidence review](docs/runtime-evidence-2026-11-25.md), including the original upstream takedown and generic synthetic priorities.
+On the [Wave 13 merge commit](https://github.com/fabriziodee/3r1-MetalBridge/commit/1880ff26042ae84484efa01c6ed3c8393f3ad510), [CI](https://github.com/fabriziodee/3r1-MetalBridge/actions/runs/47274356941) and [No Game Data](https://github.com/fabriziodee/3r1-MetalBridge/actions/runs/47274356987) passed; [Runtime](https://github.com/fabriziodee/3r1-MetalBridge/actions/runs/47274356964) was cancelled. Hosted checks are separate from physical GPU measurements.
 
-**Apple Silicon synthetic graphics: ten verified experiment groups, 41 validated frames, 629,760 sampled RGB pixels within expected values, 88 executed host draws and 78 successful DXGI Present calls.** Reported local M1 Max / CrossOver / D3DMetal results using the same diagnostics runtime. These are synthetic compatibility checks, not a percentage of GTA VI compatibility. GTA VI has not been booted or demonstrated playable on this Mac.
+## Local Wave 14.1 HD validation — 4 December 2026
 
-| Verified synthetic gate | Validated frames | RGB samples | Host draws |
-| --- | ---: | ---: | ---: |
-| [Back buffer / GPU clear](experiments/xbox-backbuffer/README.md) | 6 | 92,160 | 0 |
-| [Synthetic RDNA2 draw](experiments/xbox-draw/README.md) | 3 | 46,080 | 8 |
-| [Indexed geometry](experiments/xbox-indexed/README.md) | 4 | 61,440 | 8 |
-| [Depth / occlusion](experiments/xbox-depth/README.md) | 4 | 61,440 | 16 |
-| [Alpha / additive blending](experiments/xbox-blend/README.md) | 4 | 61,440 | 8 |
-| [Multipass / resource transitions](experiments/xbox-multipass/README.md) | 4 | 61,440 | 16 |
-| [Dynamic texture sampling](experiments/xbox-sampling/README.md) | 4 | 61,440 | 8 |
-| [UV interpolation](experiments/xbox-uv/README.md) | 4 | 61,440 | 8 |
-| [Perspective / bilinear filter](experiments/xbox-perspective-filter/README.md) | 4 | 61,440 | 8 |
-| [Physical mip levels / SRV selection](experiments/xbox-mipmaps/README.md) | 4 | 61,440 | 8 |
-| **Total** | **41** | **629,760** | **88** |
+On a physical M1 Max (32 GB), the consolidated Wave 14.1 profile launched and rendered an interactive outdoor scene at 1920×1080 output, 67% render scale, TAA2U and RCAS 0.20. Operator screenshots show 7–8 host FPS, 121.8–153.0 ms/frame, 4,792–7,931 draws/frame and 13.0–13.4 GB reported memory, with session uptime reaching 5:55. Blocky shadows and multicolour artifacts remain. This is not a sustained 30 FPS result or a controlled performance comparison. See [Wave 14.1 evidence and limitations](docs/graphics-wave14.md).
 
-Captures are half-resolution RGB readbacks of the actual DXGI back buffer before Present. Exact comparison except the documented one-unit UNORM rounding allowance for alpha blending and bilinear filtering. Original capture files remain local; no independent GPU reproduction in CI is claimed. See [PROGRESS](PROGRESS.md) for individual checkpoints and [ROADMAP](ROADMAP.md) for remaining work.
+## V10.24.1 recovery on M1 Max
 
-All ten verified experiment groups and their sources are consolidated in `main`. No game assets or binaries are included. The run scripts reproduce the original local environment; external testers must adapt paths and supply their own compatible diagnostics runtime. CI for the consolidated revision is separate from the local hardware results. The stable Status anchor was restored after the previous documentation link check failed.
+The isolated profile booted to the dock scene. Separate CPU and Metal captures are available as summarized evidence. The 30 FPS gameplay milestone remains open. [Recovery and profiling checkpoint](docs/graphics-v10-24-1-m1-max-2026-12-02.md).
 
-### Xbox Graphics First Present · 24 November 2026
+## Latest local research — Graphics V10.13 (2 December 2026)
 
-On M1 Max with CrossOver/D3DMetal, a synthetic Xbox-style title resolved 4/4 imports, created D3D12.X Device11, submitted a texture copy and completed 3/3 PresentX-to-DXGI presentations (S_OK). The title returned the expected 42 and the runtime returned 0. Separate probes verified 180/180 DXGI presentations and 64/64 texture readback bytes. [Published source, patches and evidence](checkpoints/2026-11-24-xbox-graphics/README.md). No draw or dispatch in the integrated probe; GTA VI boot and visible game rendering are unverified. The milestone count remains 5/8.
+- **V9.5:** visible story scene on M1 Max, 32 GB, using the original temporal path at 50% render scale.
+- **FSR 4.1.2 ARM64 INT8-SIMD:** three synthetic IPC frames validated; mean of the two warm frames 6.902 ms. Not integrated into gameplay.
+- **V10.12:** five GPU operation traces and 2,781 captured diagnostic targets; candidate temporal compute shader and color/depth/motion bindings identified.
+- **V10.13:** targeted raw resource capture proposed, awaiting compilation and runtime validation. The original upscaler remains the fallback.
+- **Performance:** a diagnostic sample reported 6.2 FPS; sustained 30 real FPS on M1 Max remains unverified. M5 Pro contributor benchmarks below are separate.
 
+[Detailed V10 research checkpoint, evidence and limitations](docs/graphics-v10-temporal-checkpoint-2026-12-02.md). These are local development milestones, not features shipped by the public setup script.
 
-**Hybrid runtime: 5 of 8 milestones verified (62.5% of the checklist) toward a responsive GTA VI menu.**
-The VIctory build, CrossOver/D3DMetal host checks, two synthetic loader tests,
-and synthetic launch passed. D3D12 clear and readback matched all 16 RGBA8 pixels. GTA VI boot and menu remain unverified.
-Additional hardware checks passed: 64 texture bytes, two compute shader fixtures and a 32-lane texture lookup. Results are documented on the [experimental branch at `912df590`](https://github.com/fabriziodee/Leonida-macOS/blob/912df59021f09c0dd6b22d48b07293bd6485efaa/PROGRESS.md); the experimental code and first checkpoint were merged in [PR #4](https://github.com/fabriziodee/Leonida-macOS/pull/4) after 12 successful checks and one skipped Wine job. The checklist is not a measure of playability or a prediction of success.
+## Latest progress — Waves 7–12 (2 December 2026)
 
-[Cross-platform CI fixes (PR #3)](https://github.com/fabriziodee/Leonida-macOS/pull/3) have been merged into `main`; all seven jobs returned for [the PR workflow](https://github.com/fabriziodee/Leonida-macOS/actions/runs/45419718184) passed. This does not certify the experimental branch or a real game boot.
+The opt-in experimental `--macos-perf` profile includes merged [Waves 7–8 (#36)](https://github.com/fabriziodee/3r1-MetalBridge/pull/36), [Wave 9 (#38)](https://github.com/fabriziodee/3r1-MetalBridge/pull/38), [Wave 10 (#39)](https://github.com/fabriziodee/3r1-MetalBridge/pull/39), and [Wave 11 (#41)](https://github.com/fabriziodee/3r1-MetalBridge/pull/41), plus Wave 12 open-world CPU & texture-sharpness optimizations. The standard Graphics V5 profile remains separate.
 
-See the [test matrix](PROGRESS.md) and [request for Apple Silicon testers](https://github.com/fabriziodee/Leonida-macOS/issues/1).
-
-- **GTA VI is not playable.** Boot and gameplay are unverified. The Windows runtime is tested through Wine on macOS. Portable tools and GPU tests can be built natively.
-- This branch starts from upstream commit `561b65a83`. Local changes experiment with D3D12 resource allocation validation and add diagnostics for Vulkan pipeline statistics queries.
-- In CrossOver 26.3, the D3D12/Vulkan device test exercised the workaround for MoltenVK 1.2.10: the runtime returns `E_NOTIMPL` for pipeline statistics query heaps on that driver. Vulkan query and runtime validation are ongoing. See the [progress report](PROGRESS.md).
-
-- VIctory is also being evaluated through CrossOver and D3DMetal. The [synthetic smoke test](docs/victory-macos.md) checks the host and exercises the runtime entry path.
-- On the M1 Max, MoltenVK also returned all 4,096 expected pixels for each of two emulated wave64 mesh shaders. [GPU results](PROGRESS.md#gpu-regressions-rechecked-on-24-november)
-
-## Development status and next steps
-
-| Workstream | Status |
+| Optimization | Reported result |
 | --- | --- |
-| Main CI: stdout and SPIRV dependency fixes | Published in [45c8c5b8](https://github.com/fabriziodee/Leonida-macOS/commit/45c8c5b8dc1b869efc6d07aeb370e78fdc86bfd9); seven CI jobs passed at `5ffc62cc` |
-| Smoke-test hardening and M4 report | Published in [59140bfe](https://github.com/fabriziodee/Leonida-macOS/commit/59140bfe95d8a4019182c111ea33d549c88cf6f0); instrumented M4 hardware tests passed; revised script rerun pending |
-| [PR #14](https://github.com/fabriziodee/Leonida-macOS/pull/14) | Merged; hosted macOS Runtime remains unresolved |
-| [PR #13](https://github.com/fabriziodee/Leonida-macOS/pull/13) | Merged; main CI passed; integrated synthetic textured cube awaiting physical GPU execution |
-| [Issue #1](https://github.com/fabriziodee/Leonida-macOS/issues/1) | Open; independent baseline and instrumented f32/f16 hardware execution reported |
-| Real GTA VI boot, menu and gameplay | Not verified |
+| Wave 6 | 22.8 median FPS; 23.9 sustained cell FPS |
+| Waves 7–8 | 30.25 median FPS over 240 s; 31.8 sustained cell FPS |
+| Wave 9 | 32.95–34.1 sustained cell FPS; 39.2 peak at scale 0.4 |
+| AliasCopy operations | 78 → 0 per frame |
+| Median GPU busy time | 30.25 → 28.30 ms |
+| Metal PSO cache | 604 → 468 MB |
+| Wave 10 (stall elimination) | 41.3 settled FPS (1080p @ 0.5); cold-compile floor 1.7–2.2 → 11.2 FPS (1,142 pipelines); `let_go_idle` 55.6 → 0.0 ms; `texback` 202.7 → 2.2 ms med |
+| Wave 11 (MetalFX 4 + RCAS + 16:9) | `--sharp-30` (`1286×723 → 1080p`): 35.9 settled / 40.3 peak FPS; `--quality-4k` (`3840×2160`): 25.7 settled / 31.4 peak FPS; added `--quality-1440p` (`1280×720 → 1440p`) |
+| Wave 12 (MIP clamp + CPU prep) | Unwind-safe MIP LOD bias clamp `>= -2.0` (scale `< 0.5`), 0 placed-UAV warnings; `sync_heaps` 11.8–13.9 → 3.7–6.3 ms; dynamic-slot contention 27–53 → 0.3–0.4 ms; `--quality-1440p` +47.7% FPS / -21.7% prep, `--sharp-30` +27.6% FPS / -30.4% prep (80 s uncontended runs) |
 
-[Live GitHub Actions](https://github.com/fabriziodee/Leonida-macOS/actions) · [Open pull requests](https://github.com/fabriziodee/Leonida-macOS/pulls) · [Roadmap](ROADMAP.md)
+Contributor-reported benchmarks by Yomariano on M5 Pro, 64 GB, CrossOver 26.3 and D3DMetal 4.0b3 (Waves 6–10 at 1920×1080 / 0.5 scale except the 0.4 peak; Waves 11–12 across `--sharp-30`, `--quality-1440p`, and `--quality-4k` with Apple MetalFX 4 Temporal and base-only RCAS). These are not local M1 Max results or proof of complete gameplay. Wave 9 changes shader translation with dedicated fingerprints (do not assume pre-Wave-9 cache compatibility); Waves 10–12 make zero `victory-shader` or `shader_cache.rs` changes and preserve Wave 9 `-macos-perf` caches. CI and synthetic tests are not substitutes for GPU validation.
 
-CI results are commit-specific. Main CI and No Game Data passed on `ea1ce88`; earlier Runtime was cancelled after previous sccache storage failures. Physical GPU validation is separate.
+### Key contributors
+
+- [Yomariano](https://github.com/yomariano): GPTK/D3DMetal overlay (#33), Rosetta/CPU/UMA optimizations (#34), descriptor caching and GPU synchronization (#36), zero-copy aliases, dynamic mesh shaders, heap synchronization, texture uploads and optional GPU profiler (#38), compile/sweep/readback stall elimination & Darwin indirect-budget fix (#39), native Apple MetalFX 4 Temporal, base-only RCAS, aspect-preserving present & presets (#41), and Wave 12 MIP bias clamping & open-world descriptor/prep optimizations. [Wave 9 report](https://github.com/fabriziodee/3r1-MetalBridge/issues/22#issuecomment-7322492458).
+- [Pumpinator](https://github.com/Pumpinator): CrossOver launcher fix (#29), build manifests and reproducibility (#32), M6 32 GB benchmarks, MSync, memory pressure, fence and GPU restart diagnostics. Reported an approximately 30-minute freeze-free run with MSync disabled and water/boat physics recovery through texture readback on an external runtime. [MSync test](https://github.com/fabriziodee/3r1-MetalBridge/issues/22#issuecomment-7301175406) · [Water test](https://github.com/fabriziodee/3r1-MetalBridge/issues/22#issuecomment-7312435448). His direct Metal benchmark concerns an external fork, not a feature merged here.
+
+[Experimental profiles guide](docs/graphics-v5-experimental.md) · [Performance discussion #22](https://github.com/fabriziodee/3r1-MetalBridge/issues/22)
+
+## Gameplay checkpoint — 29 November 2026
+
+The local MacBook Pro M1 Max (32 GB) trial reached the boat scene. The operator reported visible water and reflections again.
+
+![Graphics V5 boat scene, waves and reflections](docs/screenshots/graphics-v5-boat.jpg)
+
+| Metric | Local result |
+| --- | --- |
+| Longest world telemetry span | 29 min 44 s |
+| Median FPS over that span | 7.2 |
+| Five-minute window | 8.0 median FPS |
+| Best sample | 9.8 FPS |
+| Alternate 55% texture budget | 6.7 median FPS over 6 min 28 s |
+
+Samples use a draw-call threshold to exclude menu and loading telemetry; they do not prove continuous input or session-wide stability. A temporary drop to 1.7 FPS was observed. Independent reproduction, complete visual correctness and sustained stability remain open. [Measurements and patches](docs/graphics-v5-checkpoint.md).
+
+## Launcher maintenance — 1 December 2026
+
+The current `main` branch includes [PR #29](https://github.com/fabriziodee/3r1-MetalBridge/pull/29), which corrects the CrossOver `--cx-app` runtime path by using the Wine `Z:` drive. It also adds a game-free mocked-Wine regression test. This is a launcher compatibility fix, not a new gameplay benchmark.
+
+For an existing clean checkout, use `git pull --ff-only` to update the launcher and documentation. Merged additions: [D3DMetal 3 compatibility (#30)](https://github.com/fabriziodee/3r1-MetalBridge/pull/30), [build manifests (#32)](https://github.com/fabriziodee/3r1-MetalBridge/pull/32), [GPTK overlay (#33)](https://github.com/fabriziodee/3r1-MetalBridge/pull/33), [optional Rosetta/CPU/UMA patches (#34)](https://github.com/fabriziodee/3r1-MetalBridge/pull/34), [runtime checkpoints (#26)](https://github.com/fabriziodee/3r1-MetalBridge/pull/26) and [optional hybrid storage (#24)](https://github.com/fabriziodee/3r1-MetalBridge/pull/24). Post-merge corrections reconcile backend selection and isolate the experimental build. Subsequent contributor benchmarks are summarized above; they do not establish a new local validation. [Experimental profiles guide](docs/graphics-v5-experimental.md).
+
+## Requirements and quick start
+
+- Apple Silicon Mac, Rosetta, Xcode Command Line Tools, Homebrew, Rustup and MinGW-w64.
+- CrossOver 26.3 reference configuration with a 64-bit Windows 10 bottle and D3DMetal.
+- Authorized compatible local game installation and official Windows x64 DXC DLLs.
+
+Read the [complete step-by-step English tutorial](docs/graphics-v5-tutorial.md) first:
+
+```bash
+git clone https://github.com/fabriziodee/3r1-MetalBridge.git
+cd 3r1-MetalBridge
+bash Setup.command
+bash Play.command --check
+bash Play.command
+```
+
+Setup builds the runtime and saves your paths. Use Play.command for subsequent sessions. Game files remain in their original location; cache and logs stay local. FastWine is optional.
+
+Use `--require-gptk4` with Setup.command to save the GPTK 4 requirement for later launches. The same option works with Play.command for a single run. The launcher checks the selected D3DMetal version and required library files. `Play.command --wave13 --require-gptk4 --check` also reports whether FastWine is configured.
+
+## Graphics V5 architecture and profile
+
+| Component | Configuration |
+| --- | --- |
+| Runtime | VIctory, pinned upstream revision, two Graphics V5 patches |
+| Backend | CrossOver / D3DMetal / Rosetta AVX |
+| Console profile | Series S |
+| Output / render scale | 1920×1080 / 50% |
+| Texture budget | 70% default; 55% comparison |
+| Optimizations | ZeroCopy, grouped copies, mesh-shader and XOR water texture recovery |
+| FastWine | Optional RBTree wineserver patch for CrossOver 26.3 |
+
+The profile uses VIctory upscaling; internal MetalFX is disabled. Setup records local hashes that are checked before launch. [Source patches and technical validation](docs/graphics-v5-checkpoint.md).
+
+## Roadmap
+
+- Make story entry reproducible with correct rendering and responsive controls.
+- Reach 60 consecutive minutes of story gameplay at ≥8 median real presentation FPS, without crashes or loss of control.
+- Compare texture budgets, memory pressure, swap, frame times and FastWine.
+- Independently validate the 10, 15, 20 and 30 FPS sustained targets; 60 FPS remains aspirational.
+- Reproduce on a second Apple Silicon Mac and validate audio, saves and transitions.
+- Investigate descriptor synchronization, bounded texture residency, compute scheduling and command batching through independently validated, source-traceable changes. These are research directions, not shipped features.
+
+[Full roadmap](ROADMAP.md) · [Progress and historical evidence](PROGRESS.md)
+
+## Related research: Native Metal
+
+[3r1 Native Metal](https://github.com/fabriziodee/3r1-Native-Metal) is a separate ARM64 Metal research project. Graphics V5 remains the VIctory / CrossOver / D3DMetal reference path. The Native Metal checkpoints and performance results are not Graphics V5 release features.
+
+## Documentation and project history
+
+| Resource | Link |
+| --- | --- |
+| Installation and troubleshooting | [English](docs/graphics-v5-tutorial.md) / [Italiano](docs/graphics-v5-tutorial.it.md) |
+| Graphics V5 checkpoint | [Measurements, patches and limitations](docs/graphics-v5-checkpoint.md) |
+| Runtime build manifest and reproducibility | [Opt-in check, English](docs/graphics-v5-reproducible-build.md) |
+| Project history | [Archived original README](README.leonida-archive.md) |
+| Smoke tests and contributions | [Runtime smoke tests](docs/victory-macos.md) / [Contributing](CONTRIBUTING.md) |
+| Upstream and credits | [Upstream README](README.upstream.md) |
+| Issues and CI | [Issues](https://github.com/fabriziodee/3r1-MetalBridge/issues) / [Actions](https://github.com/fabriziodee/3r1-MetalBridge/actions) |
+
+Historical M1/M4 synthetic results, GPU experiments and earlier checkpoints are preserved in the archive and PROGRESS.md. They do not establish complete game compatibility. Older status statements do not supersede the Graphics V5 checkpoint.
 
 ## Help wanted
 
-No game files are needed for synthetic testing. We especially welcome independent M-series reproductions of the [extended smoke test](docs/victory-macos.md). We welcome Apple Silicon users who can run synthetic GPU tests, developers familiar with MoltenVK or Wine, and contributors who can improve the macOS setup instructions. Open an issue with your chip, macOS version, backend, exact commit and a minimal synthetic reproduction. See the [upstream testing guide](docs/testing.md) for available tests.
-
-Share only original code, synthetic fixtures, and sanitized output. Keep game files, derived assets, executables, keys and private data local.
+Apple Silicon testers are welcome: report chip, RAM, macOS/CrossOver versions, backend, revision, profile, cache state, duration, scene, real FPS and frame times. Report menu and gameplay separately. Share sanitized logs and original synthetic fixtures only. [Performance testing issue #22](https://github.com/fabriziodee/3r1-MetalBridge/issues/22).
 
 ## Credits and license
 
-Based on [ProjectLeonida/Leonida](https://github.com/ProjectLeonida/Leonida), originally hosted at `ItsNotRexed/Leonida`. See the [original credits](README.upstream.md#credits) and [GPL-3.0 license](LICENSE). Third-party components retain their own license notices.
+Thanks to the Leonida and VIctory contributors, including the [pinned VIctory upstream revision](https://github.com/Ahmet-Dedeler/VIctory/commit/d28238f9da092b4d6a851de01ff5191cfaf295c1), and to the Wine, CrossOver and DirectX Shader Compiler projects. Third-party components retain their respective licenses. This project is not affiliated with Rockstar Games or CodeWeavers.
 
-## Italiano
+[GPL-3.0](LICENSE) · [Original upstream credits](README.upstream.md#credits)
 
-**Stato aggiornato — 25 novembre 2026 (mattina).** Riproduzione indipendente su Mac Studio M4 Max: host D3D12, 16 pixel, loader con uscita 42 e texture da 64 byte confermati nel report; 25 casi f32 e 16 f16 superati su hardware nel nuovo report; soltanto WARP non disponibile. [Report M4](docs/victory-macos.md#independent-m4-max-reproduction--24-november-2026). Il test HTTP asincrono sintetico GDK/LibHttpClient su Apple Silicon/CrossOver risulta superato (HTTP 200, controlli richiesta/risposta e uscita 42); non dimostra compatibilità ABI console o integrazione runtime. [Audit SDK](docs/sdk-dependency-audit.md). PR #13 e #14 integrate; CI e No Game Data superate su `ea1ce88`. Runtime completo e scena su GPU fisica da verificare. VIctory riporta rendering Windows incompleto; nessun avvio reale verificato sul nostro Mac. [Analisi aggiornata e priorità sintetiche](docs/runtime-evidence-2026-11-25.md).
+## Wave 13 — merged experimental correctness profile
 
-Su M1 Max con CrossOver e D3DMetal abbiamo verificato dieci gruppi di esperimenti sintetici: **629.760 campioni RGB conformi, 41 frame validati, 88 draw host eseguite e 78 Present DXGI riuscite**. Sono integrati in `main` i sorgenti e i risultati di back buffer, clear, shader RDNA2, geometria indicizzata, profondità, blending, multipass, texture sampling, UV, prospettiva/filtro bilineare e selezione di quattro livelli mip fisici. [Matrice completa](#status) · [Stato di avanzamento](PROGRESS.md) · [Roadmap](ROADMAP.md).
+An isolated opt-in profile addresses tile-fence error handling, presentation descriptor ownership and upload completion. See the [Wave 13 validation plan](docs/graphics-v5-wave13-correctness.md). The profile is merged but full runtime and physical GPU validation remain open; Wave 12 remains available.
 
-I risultati provengono dai test locali riportati, non da un test GPU indipendente in CI. Il readback RGB è a metà risoluzione e precede Present; per blending e filtro bilineare è ammessa la quantizzazione documentata. I file del gioco non sono stati utilizzati e l'avvio reale resta da verificare. Le istruzioni degli esperimenti sono riferite alla configurazione locale originale; altri tester devono adattare i percorsi.
+## Wave 14.1 — experimental macOS profile
 
-**Aggiornamento 24 novembre:** percorso grafico Xbox sintetico integrato verificato: 4/4 import, Device11, 3/3 PresentX, uscita titolo 42. [Sorgenti, patch e log](checkpoints/2026-11-24-xbox-graphics/README.md). Nessun rendering 3D del gioco ancora verificato.
-
-**Versione sperimentale 3r1 di Leonida per macOS su Apple Silicon.**
-
-**Runtime ibrido: 5 tappe verificate su 8 (62,5% della checklist) verso un menu funzionante.** I test sintetici sono passati, incluso il readback D3D12 di 16 pixel. L’avvio del gioco e il menu restano da verificare. Consulta la [matrice dei test](PROGRESS.md#italiano) e la [richiesta di prove su Apple Silicon](https://github.com/fabriziodee/Leonida-macOS/issues/1).
-
-I test hardware aggiuntivi hanno verificato 64 byte di texture, due shader di calcolo e una ricerca texture su 32 lane. I risultati sono documentati nel [branch sperimentale al commit `912df590`](https://github.com/fabriziodee/Leonida-macOS/blob/912df59021f09c0dd6b22d48b07293bd6485efaa/PROGRESS.md); il codice sperimentale e il primo checkpoint sono stati integrati nella PR #4 dopo 12 controlli riusciti e un job Wine saltato. La percentuale non indica giocabilità né probabilità di successo. La [PR #3](https://github.com/fabriziodee/Leonida-macOS/pull/3) è stata integrata e i sette job restituiti dal [workflow della PR](https://github.com/fabriziodee/Leonida-macOS/actions/runs/45419718184) sono passati.
-
-Il lavoro si concentra sui test GPU con Vulkan tramite MoltenVK e sui test del runtime Windows tramite Wine.
-Sul M1 Max, ciascuno dei due mesh shader di prova con wave64 emulata ha restituito tutti i 4.096 pixel attesi. [Risultati GPU](PROGRESS.md#gpu-regressions-rechecked-on-24-november)
-
-- **GTA VI non è giocabile.** L’avvio e il gameplay non sono verificati. Gli strumenti portabili e i test GPU possono essere compilati nativamente.
-- La base è il commit upstream `561b65a83`. Le modifiche locali sperimentano la validazione delle allocazioni D3D12 e aggiungono diagnostica per le query delle statistiche Vulkan.
-- Con CrossOver 26.3 il test del dispositivo D3D12/Vulkan ha verificato che il runtime restituisce `E_NOTIMPL` per le query di statistiche della pipeline su MoltenVK 1.2.10. La verifica delle query Vulkan e del runtime prosegue. Consulta lo [stato di avanzamento](PROGRESS.md#italiano).
-
-- In parallelo, il [test sintetico di VIctory](docs/victory-macos.md) verifica i requisiti grafici e il percorso di avvio del runtime in CrossOver con D3DMetal.
-
-### Sviluppo e prossime verifiche
-
-- Correzioni CI Python/SPIR-V pubblicate su main; sette job superati su `5ffc62cc`.
-- Correzione Bash/Zsh pubblicata; report hardware M4 Max f32/f16 positivo. Nuovo script richiede marker hardware e consente skip WARP; riesecuzione da verificare.
-- [PR #14](https://github.com/fabriziodee/Leonida-macOS/pull/14): CI superata; Runtime macOS e confronto NaN da confermare sul runner.
-- [PR #13](https://github.com/fabriziodee/Leonida-macOS/pull/13): scena 3D sintetica integrata, esecuzione locale da verificare.
-- [Issue #1](https://github.com/fabriziodee/Leonida-macOS/issues/1): riproduzione indipendente M4 Max documentata; avvio reale non verificato.
-
-[Stato aggiornato dei workflow](https://github.com/fabriziodee/Leonida-macOS/actions) · [Tabella comparativa M1/M4](#independent-apple-silicon-reproduction)
-
-Per i test sintetici non servono file di gioco. Cerchiamo persone che possano eseguire test sintetici su Apple Silicon, lavorare su MoltenVK o Wine e migliorare la guida di configurazione. Nelle issue indica chip, versione macOS, backend, commit e passi per riprodurre il problema con dati sintetici. Condividi solo codice originale e output privo di dati riservati. Tieni in locale file di gioco, asset derivati, eseguibili e chiavi.
-
-Il progetto deriva da [ProjectLeonida/Leonida](https://github.com/ProjectLeonida/Leonida), in origine `ItsNotRexed/Leonida`. Consulta i [crediti originali](README.upstream.md#credits), la [licenza GPL-3.0](LICENSE) e la [roadmap](ROADMAP.md).
+Use `Setup.command --wave14` and `Play.command --wave14` to build and use the isolated profile. See the [Wave 14.1 guide](docs/graphics-wave14.md) for pipeline prewarm, optional GPU changes and validation status.

@@ -1,0 +1,14 @@
+--- a/apps/victory/src/warm.rs
++++ b/apps/victory/src/warm.rs
+@@ -115,9 +115,10 @@
+     times.sort_by(f64::total_cmp);
+     let at = |q: f64| times.get((times.len() as f64 * q) as usize).copied().unwrap_or(0.0);
+     println!(
+-        "{} made in {:.0} s ({refused} have no host pipeline, {crashed} ended their process); ms each: median {:.1}, p90 {:.1}, p99 {:.1}, most {:.0}, sum {:.0} s",
++        "{} processed in {:.0} s ({} host pipelines produced, {refused} had no host pipeline, {crashed} child failures); ms each: median {:.1}, p90 {:.1}, p99 {:.1}, most {:.0}, sum {:.0} s",
+         times.len(),
+         began.elapsed().as_secs_f64(),
++        times.len() - refused,
+         at(0.5),
+         at(0.9),
+         at(0.99),

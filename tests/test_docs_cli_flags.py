@@ -19,9 +19,12 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FLAG = re.compile(r"(?<![\w-])(--[a-z][\w-]*)")
 SOURCE_SUFFIXES = (".py", ".ps1", ".cpp", ".cc", ".c", ".h", ".hpp", ".cmake", ".txt", ".cs", ".cjs", ".js", ".html",
-                   ".bat", ".sh", ".yml", ".yaml", ".csproj")
-# Flags of other programs the docs quote: gh (AGENTS.md), pip (docs/shader_validation.md), argparse itself.
-FOREIGN = {"--search", "--state", "--index-url", "--help"}
+                   ".bat", ".sh", ".command", ".yml", ".yaml", ".csproj")
+# Flags of other programs the docs quote: gh (AGENTS.md), git (README.md, README.it.md), pip (docs/shader_validation.md), argparse itself.
+FOREIGN = {"--search", "--state", "--index-url", "--help", "--ff-only"}
+# Wine configure options quoted by the bilingual Graphics V5 guides only.
+WINE_CONFIGURE_FLAGS = {"--enable-archs", "--without-freetype", "--without-gnutls", "--without-x", "--without-vulkan"}
+WINE_GUIDES = {"docs/graphics-v5-tutorial.md", "docs/graphics-v5-tutorial.it.md"}
 # Pages that quote another project's tree (SCARAB, americas-recomp).
 OTHER_PROJECTS = {"docs/fssm_crosscheck.md", "docs/d3d12_xs_surface.md"}
 COMMAND = re.compile(r"\bpython3?(?: -I)? ((?:tools|scripts)/[\w/]+\.py|make_game\.py)\b")
@@ -50,7 +53,7 @@ def unknown_flags(pages, code):
     for page, text in sorted(pages.items()):
         for n, line in enumerate(text.split("\n"), 1):
             for flag in sorted(set(FLAG.findall(line))):
-                if flag not in FOREIGN and flag not in code:
+                if flag not in FOREIGN and flag not in code and not (page in WINE_GUIDES and flag in WINE_CONFIGURE_FLAGS):
                     out.append((f"{page}:{n}", flag))
     return out
 

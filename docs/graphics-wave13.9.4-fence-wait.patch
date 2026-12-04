@@ -1,0 +1,77 @@
+--- a/crates/victory-gpu/src/mac.rs
++++ b/crates/victory-gpu/src/mac.rs
+@@ -142,7 +142,7 @@
+ }
+ 
+ /// Waits until `fence` reaches `value` (after `SetEventOnCompletion(value,
+-/// event)`), waking every second to read the fence itself. Under D3DMetal a
++/// event)`), polling the fence even when the event is not set. Under D3DMetal a
+ /// submission can complete without setting its event
+ /// (`pragyaangaur/VIctory-macOS#50`), and an `INFINITE` wait then hangs the
+ /// run. Reading the fence on every wake also keeps a late event from ending a
+@@ -154,12 +154,29 @@
+         return;
+     }
+     static MISSED: AtomicU64 = AtomicU64::new(0);
++    static FAST_FENCE: std::sync::OnceLock<bool> =
++        std::sync::OnceLock::new();
++
++    let fast = *FAST_FENCE.get_or_init(|| {
++        std::env::var_os("VICTORY_3R1_FAST_FENCE")
++            .is_some_and(|v| v == "1")
++    });
++
++    let timeout_ms = if fast { 8 } else { 1000 };
++
++    let started = std::time::Instant::now();
++    let mut next_warning = 1u64;
+     let mut seconds = 0u32;
+     loop {
+         // SAFETY: the caller's event and fence.
+-        let woke = unsafe { WaitForSingleObject(event, 1000) };
++        let woke = unsafe { WaitForSingleObject(event, timeout_ms) };
+         // SAFETY: as above.
+         let completed = unsafe { fence.GetCompletedValue() };
++        // Device removal returns UINT64_MAX, even if the submission never finished.
++        if completed == u64::MAX {
++            tracing::error!(value, "host GPU device removed while waiting for a fence");
++            std::process::abort();
++        }
+         if completed >= value {
+             if woke != WAIT_OBJECT_0 {
+                 let n = MISSED.fetch_add(1, Ordering::Relaxed) + 1;
+@@ -170,9 +187,31 @@
+             return;
+         }
+         if woke != WAIT_OBJECT_0 {
+-            seconds += 1;
+-            if seconds.is_power_of_two() {
+-                tracing::warn!(seconds, value, completed, "still waiting for the host GPU");
++            if fast {
++                let elapsed = started.elapsed().as_secs();
++
++                if elapsed >= next_warning {
++                    tracing::warn!(
++                        seconds = elapsed,
++                        value,
++                        completed,
++                        "still waiting for the host GPU"
++                    );
++
++                    next_warning =
++                        elapsed.saturating_mul(2).max(1);
++                }
++            } else {
++                seconds += 1;
++
++                if seconds.is_power_of_two() {
++                    tracing::warn!(
++                        seconds,
++                        value,
++                        completed,
++                        "still waiting for the host GPU"
++                    );
++                }
+             }
+         }
+     }

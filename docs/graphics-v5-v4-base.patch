@@ -1,0 +1,167 @@
+diff --git a/crates/victory-gpu/src/descriptor/host.rs b/crates/victory-gpu/src/descriptor/host.rs
+index 51245262..6bf425f6 100644
+--- a/crates/victory-gpu/src/descriptor/host.rs
++++ b/crates/victory-gpu/src/descriptor/host.rs
+@@ -4348,7 +4348,8 @@ fn make_twinned(
+                     tracing::warn!(
+                         address = format_args!("{at:#x}"),
+                         times,
+-                        "placed unordered texture view not mirrored (null: writes through it are lost): resource {resource:?}, view {:?}",
++                        raw_view = ?desc,
++                    "placed unordered texture view not mirrored (null: writes through it are lost): resource {resource:?}, view {:?}",
+                         &desc[..10]
+                     );
+                 }
+diff --git a/crates/victory-gpu/src/device.rs b/crates/victory-gpu/src/device.rs
+index 569bafda..8f728249 100644
+--- a/crates/victory-gpu/src/device.rs
++++ b/crates/victory-gpu/src/device.rs
+@@ -385,6 +385,28 @@ extern "system" fn unknown_pipeline<const SLOT: usize>(
+         #[cfg(not(windows))]
+         let words = |_: usize| None::<Vec<u64>>;
+         let description = words(desc as usize);
++        if calls <= 4 || matches!(calls, 64 | 1024 | 16384) {
++            if let Some(fields) = description.as_ref() {
++                for (index, &ptr) in fields.iter().enumerate() {
++                    if ptr < 0x10000 || ptr >= 0x0000800000000000
++                        || ptr % 4 != 0 {
++                        continue;
++                    }
++
++                    if let Some(header) = words(ptr as usize) {
++                        tracing::info!(
++                            slot = format_args!("{:#x}", SLOT),
++                            calls,
++                            index,
++                            pointer = format_args!("{ptr:#x}"),
++                            header = format_args!("{:x?}", &header[..6]),
++                            "3r1 ABI PROBE"
++                        );
++                    }
++                }
++            }
++        }
++
+         let first = description
+             .as_ref()
+             .and_then(|w| words(w[0] as usize));
+diff --git a/crates/victory-gpu/src/pipeline/host.rs b/crates/victory-gpu/src/pipeline/host.rs
+index 4a99fefc..d7bc36be 100644
+--- a/crates/victory-gpu/src/pipeline/host.rs
++++ b/crates/victory-gpu/src/pipeline/host.rs
+@@ -882,11 +882,73 @@ impl HostPipeline {
+             } else {
+                 None
+             };
+-            let linked_pso = linked_pso.or(center_pso);
++            let ordinary_compact_pso = if !used_linked
++                && !per_vertex_refused()
++                && over_limit(&base_ms_host.dxil)
++                && let Some(ps) = find("pixel")
++            {
++                let base_ps_host = pruned
++                    .as_ref()
++                    .and_then(|(_, p)| p.as_ref())
++                    .unwrap_or(&ps.translated()?.host);
++
++                match victory_shader::emit::compact_linked_mesh_ordinary(
++                    (&ms.container, base_ms_host),
++                    (&ps.container, base_ps_host),
++                ) {
++                    Ok(Some((m, p))) if !over_limit(&m.dxil) => {
++                        match make(
++                            shader_code(&m.dxil),
++                            shader_code(&p.dxil),
++                            "3r1 exact ordinary mesh",
++                        ) {
++                            Ok(pso) => {
++                                tracing::info!(
++                                    ?shaders,
++                                    before = ?mesh_bytes_of(&base_ms_host.dxil),
++                                    after = ?mesh_bytes_of(&m.dxil),
++                                    "3r1 GRAPHICS V1: ordinary mesh recovered"
++                                );
++                                Some(pso)
++                            }
++                            Err(error) => {
++                                tracing::warn!(
++                                    %error, ?shaders,
++                                    "3r1 GRAPHICS V1: host refused compact mesh"
++                                );
++                                None
++                            }
++                        }
++                    }
++                    Ok(_) => {
++                        tracing::info!(
++                            ?shaders,
++                            "3r1 GRAPHICS V1: exact packing insufficient"
++                        );
++                        None
++                    }
++                    Err(error) => {
++                        tracing::warn!(
++                            %error, ?shaders,
++                            "3r1 GRAPHICS V1: packing unavailable"
++                        );
++                        None
++                    }
++                }
++            } else {
++                None
++            };
++
++            let ordinary_recovered = ordinary_compact_pso.is_some();
++
++            let linked_pso = linked_pso
++                .or(center_pso)
++                .or(ordinary_compact_pso);
+             if !used_linked && per_vertex_refused() {
+                 return refuse("the pixel program reads per-vertex values (D3DMetal makes a no-op pipeline)", shaders);
+             }
+             if !used_linked
++                && !ordinary_recovered
+                 && crate::mac::refuse_over_limit_mesh()
+                 && let Some(bytes) = mesh_bytes_of(&base_ms_host.dxil)
+                 && bytes > victory_shader::emit::MESH_OUTPUT_LIMIT
+diff --git a/crates/victory-shader/src/emit/mod.rs b/crates/victory-shader/src/emit/mod.rs
+index 31ebfb5b..820075b3 100644
+--- a/crates/victory-shader/src/emit/mod.rs
++++ b/crates/victory-shader/src/emit/mod.rs
+@@ -601,6 +601,36 @@ pub fn compact_linked_mesh_center(
+         .then_some((mesh_compact, pixel_compact)))
+ }
+ 
++/// Exact ordinary mesh output packing.
++pub fn compact_linked_mesh_ordinary(
++    mesh: (&[u8], &HostShader),
++    pixel: (&[u8], &HostShader),
++) -> Result<Option<(HostShader, HostShader)>, ShaderError> {
++    let ms = Container::parse(&mesh.1.dxil)?;
++    let ps = Container::parse(&pixel.1.dxil)?;
++    // Per-primitive inputs share the pixel signature but have a separate
++    // producer signature and layout. Keep those pairs on their existing path.
++    if let Some(prims) = ms.part(FourCC::PSG1)
++        && crate::dxbc::u32_at(prims.data, 0)? != 0
++    {
++        return Ok(None);
++    }
++    let Some(rows) = mesh_output_rows(&ms, &ps)? else {
++        return Ok(None);
++    };
++    let reads = pixel_input_reads(&pixel.1.dxil)?;
++    let (mesh_compact, pixel_compact) = lower::with_kept_mesh_outputs(reads, || {
++        lower::with_mesh_output_rows(rows, || {
++            let mesh = translate(mesh.0)?;
++            let pixel = translate(pixel.0)?;
++            Ok::<_, ShaderError>((mesh, pixel))
++        })
++    })?;
++    Ok((primitive_varyings::same_bindings(mesh.1, &mesh_compact)
++        && primitive_varyings::same_bindings(pixel.1, &pixel_compact))
++        .then_some((mesh_compact, pixel_compact)))
++}
++
+ /// Reorder the ordinary vertex outputs of an exact linked mesh/pixel pair.
+ /// Its per-primitive payload keeps the same layout and interpolation.
+ pub fn compact_linked_mesh_primitive_varyings(

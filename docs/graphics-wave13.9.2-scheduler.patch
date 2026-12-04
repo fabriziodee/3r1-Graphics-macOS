@@ -1,0 +1,28 @@
+--- a/crates/victory-gpu/src/draw.rs
++++ b/crates/victory-gpu/src/draw.rs
+@@ -2983,9 +2983,23 @@
+                     })
+                     && crate::mac::is_darwin()
+                     && !baking
+-                    && PASS_BUDGET.get().is_none()
+                     && FRAME.load(Ordering::Relaxed) == frame
+-                    && SPENT.load(Ordering::Relaxed) >= per_frame;
++                    && {
++                        // 13.9.2: preserve the effective budget
++                        // of both regular and early texture passes.
++                        let byte_limit = PASS_BUDGET.get()
++                            .map_or(per_frame, |(_, bytes)| {
++                                bytes.min(per_frame)
++                            });
++
++                        let upload_limit =
++                            max_uploads_per_frame();
++
++                        SPENT.load(Ordering::Relaxed) >= byte_limit
++                            || (upload_limit > 0
++                                && UPLOADS.load(Ordering::Relaxed)
++                                    >= upload_limit)
++                    };
+ 
+                 let limit = if skip_exhausted {
+                     0

@@ -91,6 +91,22 @@ class IsolatedStageTests(unittest.TestCase):
         with self.assertRaises(stage_mod.StageError):
             stage_mod.stage(self.source, self.upstream, min_free_mib=0)
 
+    def test_rejects_symlinked_parent_and_dangling_destination(self):
+        link = self.root / "source-link"
+        dangling = self.root / "dangling-output"
+        try:
+            link.symlink_to(self.source, target_is_directory=True)
+            dangling.symlink_to(self.root / "missing-target", target_is_directory=True)
+        except (OSError, NotImplementedError) as error:
+            self.skipTest(f"symlink creation unavailable: {error}")
+        with self.assertRaises(stage_mod.StageError):
+            stage_mod.stage(self.source, link / "new", min_free_mib=0)
+        self.assertFalse((self.source / "new").exists())
+        with self.assertRaises(stage_mod.StageError):
+            stage_mod.stage(self.source, dangling, min_free_mib=0)
+        self.assertTrue(dangling.is_symlink())
+        self.assertFalse((self.root / "missing-target").exists())
+
     def test_missing_commit_does_not_claim_success(self):
         out = self.root / "missing-pin"
         with self.assertRaises(stage_mod.StageError):

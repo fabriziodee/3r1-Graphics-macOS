@@ -1,0 +1,27 @@
+--- a/crates/victory-gpu/src/machalias.rs
++++ b/crates/victory-gpu/src/machalias.rs
+@@ -1072,6 +1072,24 @@
+             crate::watch::gpu_wrote(address, len);
+             // A placed texture there changes with no descriptor written.
+             crate::descriptor::host::remapped(address, len);
++            static ALIAS_TEXTURES: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++            if *ALIAS_TEXTURES.get_or_init(|| std::env::var_os("VICTORY_3R1_ALIAS_TEXTURES").is_some_and(|v| v == "1")) {
++                // Texture descriptors can name a different virtual view of the same shader output.
++                const PAGE_BYTES: usize = 64 << 10;
++                let end = address.saturating_add(len);
++                for (page, aliases) in crate::inplace::shown_elsewhere(address, end) {
++                    let first = address.max(page);
++                    let last = end.min(page.saturating_add(PAGE_BYTES));
++                    for alias in aliases {
++                        crate::descriptor::host::remapped(alias + (first - page), last - first);
++                        #[cfg(feature = "diagnostics")]
++                        {
++                            static FIRST: std::sync::Once = std::sync::Once::new();
++                            FIRST.call_once(|| tracing::info!("first shader write forwarded to an aliased texture range"));
++                        }
++                    }
++                }
++            }
+         }
+     }
+ }

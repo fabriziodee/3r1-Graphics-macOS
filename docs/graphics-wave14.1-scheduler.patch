@@ -1,0 +1,44 @@
+--- a/crates/victory-gpu/src/draw.rs
++++ b/crates/victory-gpu/src/draw.rs
+@@ -2970,9 +2970,39 @@
+         let (due, on_time) = match &sources {
+             Some(slots) => (host.texture_slots_queued(slots), 0),
+             None => {
+-                let (mut due, census) = host.texture_slots_due(frame, if baking { 1 << 16 } else { 4096 });
++                // Wave 14.1: avoid queue selection when
++                // the ordinary frame budget is exhausted.
++                static SKIP_EXHAUSTED: std::sync::OnceLock<bool> =
++                    std::sync::OnceLock::new();
++
++                let skip_exhausted =
++                    *SKIP_EXHAUSTED.get_or_init(|| {
++                        std::env::var_os(
++                            "VICTORY_3R1_TEXTURE_SKIP_EXHAUSTED"
++                        ).is_some_and(|v| v == "1")
++                    })
++                    && crate::mac::is_darwin()
++                    && !baking
++                    && PASS_BUDGET.get().is_none()
++                    && FRAME.load(Ordering::Relaxed) == frame
++                    && SPENT.load(Ordering::Relaxed) >= per_frame;
++
++                let limit = if skip_exhausted {
++                    0
++                } else if baking {
++                    1 << 16
++                } else {
++                    4096
++                };
++
++                let (mut due, census) =
++                    host.texture_slots_due(frame, limit);
+                 // (Those that are due later after all that are due.)
+-                let on_time = due.len();
++                let on_time = if skip_exhausted {
++                    census[1].min(4096) as usize
++                } else {
++                    due.len()
++                };
+                 if baking {
+                     let known: std::collections::HashSet<u32> = due.iter().map(|&(index, _)| index).collect();
+                     static AHEAD: AtomicU64 = AtomicU64::new(u64::MAX);

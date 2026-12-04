@@ -88,6 +88,8 @@ std::filesystem::path write_image(const std::vector<uint8_t>& bytes) {
     std::ofstream out(p, std::ios::binary);
     if (!out) throw std::runtime_error("cannot write " + p.string());
     out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<long long>(bytes.size()));
+    out.close();
+    if (!out) throw std::runtime_error("cannot finish writing " + p.string());
     return p;
 }
 
@@ -96,6 +98,8 @@ std::filesystem::path write_image_as(const std::vector<uint8_t>& bytes, const st
     std::ofstream out(p, std::ios::binary);
     if (!out) throw std::runtime_error("cannot write " + p.string());
     out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<long long>(bytes.size()));
+    out.close();
+    if (!out) throw std::runtime_error("cannot finish writing " + p.string());
     return p;
 }
 
@@ -160,6 +164,9 @@ int load(const std::filesystem::path& p, std::string& error) {
         return 0;
     } catch (const std::exception& e) {
         error = e.what();
+        // An unreadable fixture is a test infrastructure failure, not a valid PE rejection.
+        if (error.rfind("cannot open ", 0) == 0)
+            throw std::runtime_error("loader fixture I/O failure: " + error);
         return 1;
     }
 }
@@ -1232,8 +1239,8 @@ std::filesystem::path work_dir() {
 // measured with Trend Micro Maximum Security, opening such a file afterwards fails with "access denied" for a while
 // (50 to 800 ms each), plain files are unaffected, and an excluded folder takes about 2 ms. Cases then fail at
 // random and the truncation case, which writes over a thousand images, stalls for minutes. So the test first writes
-// and reads back a few images, and stops with the reason if any is refused or they take too long. Empty when the
-// folder behaves.
+// and reads back a few images. Refused reads or mismatched bytes are fatal. Slow but correct I/O is diagnostic:
+// elapsed wall-clock time on shared runners is not proof of a blocked file. Run the actual loader checks.
 std::string written_images_blocked() {
     constexpr int probes = 8;
     constexpr auto slow = std::chrono::milliseconds(25);  // per image, on average
@@ -1261,8 +1268,9 @@ std::string written_images_blocked() {
     // 40 ms seen in the wine job): the refusals and contents above are still checked, the time isn't.
     const bool wine = GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_version") != nullptr;
     if (each > slow && !wine)
-        return "writing and reading one back took " + std::to_string(each.count()) + " ms on average (over " +
-               std::to_string(slow.count()) + " ms means each is being scanned)";
+        std::printf("WARN  PE fixture write/read averaged %lld ms (diagnostic threshold %lld ms); "
+                    "all probe bytes matched, continuing loader checks.\n",
+                    static_cast<long long>(each.count()), static_cast<long long>(slow.count()));
     return {};
 }
 
@@ -1281,9 +1289,8 @@ int main() {
     try {
         if (const std::string why = written_images_blocked(); !why.empty()) {
             std::printf("FAIL  PE images written to %s are not readable straight away: %s.\n"
-                        "      Security software that scans newly written executable files does this. Exclude %s\n"
-                        "      from scanning, or set LEONIDA_TEST_DIR to a folder it does not scan.\n",
-                        g_dir.string().c_str(), why.c_str(), g_dir.parent_path().string().c_str());
+                        "      Check the runner's file I/O and fixture integrity.\n",
+                        g_dir.string().c_str(), why.c_str());
             std::filesystem::remove_all(g_dir, ec);
             return 1;
         }

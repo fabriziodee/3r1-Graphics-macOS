@@ -1,5 +1,62 @@
 # macOS progress
 
+## Wave 14.1 · 4 December 2026
+
+The isolated `--wave14` profile builds the pinned VIctory source with the Wave 13 correctness chain, scheduler updates, optional texture experiments and a pipeline collection/prewarm workflow. The Windows x64 release builds offline. Physical GPU correctness and matched gameplay for this profile are pending. [Wave 14.1 guide](docs/graphics-wave14.md).
+
+## Public development · 3 December 2026
+
+Yomariano's [PR #43](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/43) is merged: optional texture/MUV overrides and procedural skin example. Contributor reports 16 Rust and 11 Python skin tests passing and live M5 Pro validation; no new FPS figure. [Wave 13 / PR #44](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/44) remains draft; the Windows structural-test LF/CRLF issue has a proposed fix, with CI and full build/GPU validation pending. Keep the standard profile and Wave 12 separate.
+
+## Graphics V10.24.1 recovery and profiling · 2 December 2026
+
+The isolated recovery booted to visible dock rendering on M1 Max. The recovery log reported a 6.1 host FPS median in high-draw windows. Separate CPU and Metal captures showed substantial compute activity and partial GPU attribution. [Measurements, provenance and acceptance criteria](docs/graphics-v10-24-1-m1-max-2026-12-02.md).
+
+## Graphics V10 local research · 2 December 2026
+
+V9.5 is the local visible-world reference. V10.6/V10.11.1's experimental FFX route retained menus, audio and input but showed a black 3D scene. The separate ARM64 FSR 4.1.2 INT8-SIMD worker passed three synthetic IPC frames (mean 6.902 ms for the two warm frames). V10.12 diagnostic inventory reported five GPU operation traces and 2,781 PNG targets. Offline dependency analysis identified compute shader candidate `df11dcd012cd7382` and downstream fullscreen passes; temporal metadata and actual GPU execution order remain unverified. V10.13 targeted raw readback is proposed, not yet compiled or validated. A late diagnostic sample reported 6.2 FPS (162.2 ms/frame), not a sustained benchmark. The local 30 real FPS target remains open; contributor benchmarks and Native Metal research are separate.
+
+[Detailed checkpoint](docs/graphics-v10-temporal-checkpoint-2026-12-02.md).
+
+## Graphics V5 on M1 Max · 29 November 2026
+
+The operator reached the boat scene locally and reported visible water, reflections and boat geometry. Graphics V5 retains the ordinary mesh-shader recovery and adds pipe-specific XOR addressing for the water height map. The two source patches, runtime baseline and sanitized results are in the [Graphics V5 checkpoint](docs/graphics-v5-checkpoint.md).
+
+The longer 70% texture-budget run recorded 322 world-rendering intervals over **29 min 44 s at a 7.2 FPS median**. The best five-minute segment had an 8.0 FPS median. A ten-sample window later fell to 1.7 FPS / 583.75 ms median and recovered before the session ended. The 55% texture-budget trial recorded 6.7 FPS median over 6 min 28 s of world telemetry with the same executable. The 60-minute story-mode gate and the controlled texture-budget comparison remain open.
+
+Earlier entries record individual builds and tests as measured at the time.
+
+## M1 Max Wave64 and story-mode checkpoint · 27 November 2026
+
+Local tests used macOS 27.3, CrossOver/GPTK4 and D3DMetal on the 32 GB M1 Max. The integrated candidate uses the VIctory-macOS source at `c8e4f32661cba58c00f9b00a5eb38ce6ad468e44` with local changes. Every reported integrated replay and title trial below used `VICTORY_CAP_BARRIERS=1`.
+
+| Measurement | Previous combined candidate | Integrated candidate |
+| --- | ---: | ---: |
+| Reference corpus translated | 369/440 | 423/440 |
+| Expanded corpus translated | 1049/1120 | 1103/1120 |
+| Native shader unit tests passed | 249 | 260 |
+| Wave64 test suite passed under CrossOver | 21 | 38 |
+
+All 369 previous reference successes still translated. The remaining 17 refusals comprised nine divergent-loop barrier checks, five first-lane reads, one numeric lane mask, one per-lane descriptor and one two-back-edge branch. Microsoft DXIL validation (DXC v1.8.2505.1) accepted 417 of the 423 translated reference shaders. Six failed validation. GPU readback on synthetic inputs included divergent non-returning LDS add, unsigned minimum and bitwise OR, with results checked across both halves.
+
+The previous combined candidate presented black frames through frame 8100. A window capture confirmed the black image during that interval. DirectStorage reported 5028 completions and zero failures, with empty queues at the observed plateau. The integrated candidate created 49 host pipelines and loaded one, then the title raised an unhandled access violation writing to address zero before the first presentation. The cause is unresolved. Process audio capture failed on the previous combined run. World rendering, audible story audio, character control and gameplay stability remain unverified. [Upstream revision](https://github.com/pragyaangaur/VIctory-macOS/commit/c8e4f32661cba58c00f9b00a5eb38ce6ad468e44).
+
+The follow-up hybrid paired the integrated translator and its cache format with the local DirectStorage runtime. The title showed the opening logo and illustrated loading screens. A process-filtered host audio meter measured 745,920 PCM frames with a nonzero peak. DirectStorage reached 75,752 completions with zero reported failures and empty queues. The title ended with an unhandled null write at relative offset `0x23cf683`, also present in two earlier local runs. The observed audio belongs to the loading session. Story gameplay remains open.
+
+The closest external comparison used M1 Max, 32 GB, macOS 15.7.3 and VIctory-macOS revision `965b3cf` with changes #499 and #500. That tester reached opening credits with mostly black world rendering. An M2 Pro tester reported camera response in the prologue. [M1 Max report](https://github.com/pragyaangaur/VIctory-macOS/issues/50#issuecomment-7210943436) · [M2 Pro report](https://github.com/pragyaangaur/VIctory-macOS/issues/50#issuecomment-7178199365).
+
+A follow-up candidate restored the reference runtime's 10-second compute pipeline wait budget (local override was 60 seconds) and imported its D3DMetal block-compression view fix (#499). #500 changes the startup script and documentation. No previous VIctory title process was running at launch. GPU module tests on macOS reported 159 passed and one ignored. With a copy of the previous run's cache, the runtime loaded the 834-entry early pipeline list and confirmed the 10-second budget. The title terminated earlier in loading, with a null write at a different relative offset (`0x258b000`) and the same two watchdog caller frames as the prior failure. The watchdog was enabled. This trial did not reach the original world transition. The changes remain experimental; the initiating thread delay and a gameplay fix remain unverified.
+
+## Apple Silicon V6 menu milestone · 27 November 2026
+
+Local operator reports a responsive menu on Apple M1 Max (32 GB), macOS 27.3 / CrossOver 26.3, using experimental VIctory-macOS V6 (fork baseline `3f4b775`). Menu-phase log samples repeatedly report 30.0 FPS / 33.3 ms at 1280×720; the recorded checkpoint contains 2,048 presentations and 79 shader-cache misses. These are locally reported measurements, not independently reproduced gameplay or a native macOS port. Runtime exit 0 followed a suspension timeout and does not demonstrate clean shutdown. The V6 runtime code is not merged into this repository. See [merged documentation PR #23](https://github.com/fabriziodee/Leonida-macOS/pull/23) and [tester thread #22](https://github.com/fabriziodee/Leonida-macOS/issues/22). Credit to VIctory and VIctory-macOS contributors.
+
+**Next acceptance gate:** independent reproduction and repeatable story-mode entry with visible world rendering and responsive controls; record frame pacing, stability and backend/version details separately. No claim of playable gameplay or verified sustained FPS. Use only authorized local installations and share sanitized metrics or original synthetic fixtures, never proprietary content. Earlier 5/8 checklist entries below are historical, not a current game compatibility percentage.
+
+## Independent M4 Max synthetic scene reproduction · 25 November 2026
+
+[edmondja's report](https://github.com/fabriziodee/Leonida-macOS/issues/1#issuecomment-7158333161) documents **9/9 successful runs** of the integrated original synthetic scene on M4 Max, 40 GPU cores, 128 GB RAM, macOS 27.2.1, CrossOver 26.3 / D3DMetal 3.0. Each run recorded 8/8 successful presentations, 48/48 host draws (6/6 on frame 1), 58,560/58,560 matched RGB samples and title exit 42. Six runs began without the D3DMetal shader cache for victory.exe, including one in a new bottle. Revisions `25dec60491` and `6c818e2cdf`; separately built runtime with the documented patches. The [combined extended smoke-script rerun](https://github.com/fabriziodee/Leonida-macOS/issues/1#issuecomment-7155735991) also passed (exit 0, 25 FP32 and 16 FP16 hardware cases, optional WARP skips). These are independent contributor-reported synthetic results, not an independent V6 menu or gameplay reproduction, and do not establish M1 cold-host-cache behavior.
+
 ## Integrated scene with an empty VIctory cache · 25 November 2026
 
 Two first launches passed on the same Apple Silicon CrossOver/D3DMetal setup at Leonida commit `55dfac7212afd273ec611e5b41467355865183b7`. Each run used the original synthetic scene, the pinned VIctory diagnostics binary and a different, initially empty VIctory cache and data directory. The loader logs confirmed that each process used its new directory.
@@ -158,6 +215,10 @@ sampled the first texture and odd lanes the second. All 32 red-channel values ma
 [Report a real boot attempt](https://github.com/fabriziodee/Leonida-macOS/issues/1)
 
 ## Italiano
+
+**Graphics V5 · 29 novembre 2026.** Rendering del mondo osservato localmente sul M1 Max, con acqua e riflessi riportati nella scena della barca. Il run più lungo ha prodotto 29 min 44 s di telemetria a 7,2 FPS mediani. L’obiettivo di un’ora in storia a 8 FPS mediani è in corso. [Risultati, metodo e patch](docs/graphics-v5-checkpoint.md).
+
+### Risultati storici
 
 **Aggiornamento grafico:** dieci gruppi di esperimenti, 629.760 campioni RGB conformi in 41 frame, 88 draw eseguite e 78 presentazioni DXGI riuscite. Prospettiva con w variabile e filtro bilineare verificati. Tutti i sorgenti sono in main. Quattro livelli mip fisici verificati; restano LOD automatico, compute integrato, scene complesse e stabilità; l'avvio reale del gioco non è verificato.
 

@@ -37,8 +37,9 @@ def git(*args, cwd=None, check=True):
 def stage(source, output, commits=COMMITS, fetch=False, min_free_mib=1024):
     source = Path(source).expanduser().resolve(strict=True)
     output = Path(output).expanduser().absolute()
-    if output.exists() or not output.parent.is_dir():
+    if output.is_symlink() or output.exists() or not output.parent.is_dir():
         raise StageError("output must be a NEW path under an existing directory")
+    output = output.parent.resolve(strict=True) / output.name
     if output == source or source in output.parents:
         raise StageError("output must be outside the source tree")
     if len(commits) != 2 or any(not re.fullmatch(r"[a-f0-9]{40}", c) for c in commits):
