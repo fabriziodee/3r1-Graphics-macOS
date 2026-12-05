@@ -6,6 +6,7 @@ import os
 import platform
 import plistlib
 import shutil
+import sys
 from pathlib import Path
 
 
@@ -155,4 +156,8 @@ def main():
 
 
 if __name__ == "__main__":
+    try:
+        sys.stdout.reconfigure(errors="replace")
+    except (AttributeError, ValueError, OSError):
+        pass
     raise SystemExit(main())
