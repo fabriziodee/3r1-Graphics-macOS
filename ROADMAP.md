@@ -81,6 +81,7 @@ See the [current runtime evidence review](docs/runtime-evidence-2026-11-25.md). 
 - [ ] Validate hardware versus software adapter reporting and failed test-process exit handling with synthetic fixtures.
 - [ ] Reproduce the merged cube on physical Apple Silicon and compare with a native Windows D3D12 synthetic reference.
 - [ ] Evaluate two-plane alpha composition and sparse GPU write/copy-back correctness with original fixtures and CPU references. Measure memory and timing only after correctness.
+- [ ] Stage the pinned public sparse GPU copy-back changes only in an isolated clone; see [provenance and hardware acceptance gates](docs/victory-upstream-copyback-2026-11-25.md). Do not replace the known-good runtime before hardware validation.
 
 
 - [x] Restore Python CI on main `5ffc62cc` and PR #14 `fce056f0` (seven jobs passed each).
